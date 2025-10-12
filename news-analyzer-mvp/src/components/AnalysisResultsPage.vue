@@ -15,6 +15,73 @@
       </div>
     </div>
 
+    <!-- 筛选器 -->
+    <div class="filters-section">
+      <div class="filter-row">
+        <div class="filter-group">
+          <label>置信度范围:</label>
+          <div class="confidence-range">
+            <input 
+              type="number" 
+              v-model.number="filters.minConfidence" 
+              min="0" 
+              max="100" 
+              step="5"
+              placeholder="最小"
+              class="confidence-input"
+            />
+            <span>-</span>
+            <input 
+              type="number" 
+              v-model.number="filters.maxConfidence" 
+              min="0" 
+              max="100" 
+              step="5"
+              placeholder="最大"
+              class="confidence-input"
+            />
+            <span class="confidence-unit">%</span>
+          </div>
+        </div>
+        
+        <div class="filter-group">
+          <label>行业类型:</label>
+          <select v-model="filters.industryType" class="filter-select">
+            <option value="">全部</option>
+            <option v-for="type in uniqueIndustryTypes" :key="type" :value="type">
+              {{ type }}
+            </option>
+          </select>
+        </div>
+        
+        <div class="filter-group">
+          <label>新闻类型:</label>
+          <select v-model="filters.newsType" class="filter-select">
+            <option value="">全部</option>
+            <option v-for="type in uniqueNewsTypes" :key="type" :value="type">
+              {{ type }}
+            </option>
+          </select>
+        </div>
+        
+        <div class="filter-group">
+          <label>完成时间:</label>
+          <input 
+            type="date" 
+            v-model="filters.analyzeDate" 
+            class="filter-date"
+          />
+        </div>
+        
+        <button class="btn btn-secondary" @click="applyFilters">
+          🔍 应用筛选
+        </button>
+        <button class="btn btn-secondary" @click="clearFilters">
+          🔄 清除筛选
+        </button>
+      </div>
+    </div>
+
     <!-- 分析任务状态 -->
     <div v-if="currentTask" class="task-status">
       <div class="task-info">
@@ -48,11 +115,7 @@
       </div>
 
       <div v-else class="results-list">
-        <div v-for="news in analyzedNews" :key="news.id" class="result-item" :class="{ 'selected': selectedNews.includes(news.id) }">
-          <!-- 调试信息 -->
-          <div style="background: #f0f0f0; padding: 8px; margin-bottom: 8px; font-size: 12px; border-radius: 4px;">
-            DEBUG: ID={{ news.id }}, TaskID={{ news.task_id }}, ArticleID={{ news.article_id }}
-          </div>
+        <div v-for="news in filteredNews" :key="news.id" class="result-item" :class="{ 'selected': selectedNews.includes(news.id) }">
           
           <div class="result-header">
             <div class="result-title-row">
@@ -62,15 +125,14 @@
                 @change="toggleNewsSelection(news.id)"
                 class="news-checkbox"
               />
-              <h3 class="result-title">{{ news.title }}</h3>
+              <h3 class="result-title">
+                <a :href="news.original_url" target="_blank" class="title-link">{{ news.title }}</a>
+              </h3>
             </div>
             <div class="result-meta">
               <span class="confidence">置信度: {{ (news.confidence * 100).toFixed(1) }}%</span>
               <span class="industry-type">{{ news.industry_type }}</span>
               <span class="news-type">{{ news.news_type }}</span>
-              <span class="soft-news" :class="{ 'is-soft': news.is_soft_news }">
-                {{ news.is_soft_news ? '软文' : '硬新闻' }}
-              </span>
             </div>
           </div>
           
@@ -78,12 +140,6 @@
             <strong>摘要：</strong>{{ news.summary }}
           </div>
           
-          <div class="result-content">
-            <details>
-              <summary>查看原文内容</summary>
-              <div class="content-text">{{ news.content }}</div>
-            </details>
-          </div>
           
           <div class="result-keywords" v-if="news.keywords">
             <strong>关键词：</strong>{{ news.keywords }}
@@ -101,7 +157,28 @@ import type { AnalysisTask, AnalyzedNews, IndustryType, NewsType } from '../type
 
 const currentTask = ref<AnalysisTask | null>(null)
 const analyzedNews = ref<AnalyzedNews[]>([])
+const filteredNews = ref<AnalyzedNews[]>([])
 const selectedNews = ref<string[]>([])
+
+// 筛选器状态
+const filters = ref({
+  minConfidence: 0,
+  maxConfidence: 100,
+  industryType: '',
+  newsType: '',
+  analyzeDate: ''
+})
+
+// 获取唯一的行业类型和新闻类型
+const uniqueIndustryTypes = computed(() => {
+  const types = new Set(analyzedNews.value.map(news => news.industry_type))
+  return Array.from(types).sort()
+})
+
+const uniqueNewsTypes = computed(() => {
+  const types = new Set(analyzedNews.value.map(news => news.news_type))
+  return Array.from(types).sort()
+})
 
 const progressPercentage = computed(() => {
   if (!currentTask.value) return 0
@@ -291,6 +368,55 @@ const toggleNewsSelection = (newsId: string) => {
     selectedNews.value.push(newsId)
   }
 }
+
+// 筛选方法
+const applyFilters = () => {
+  filteredNews.value = analyzedNews.value.filter(news => {
+    const confidence = news.confidence * 100
+    
+    // 置信度筛选
+    if (confidence < filters.value.minConfidence || confidence > filters.value.maxConfidence) {
+      return false
+    }
+    
+    // 行业类型筛选
+    if (filters.value.industryType && !news.industry_type.includes(filters.value.industryType)) {
+      return false
+    }
+    
+    // 新闻类型筛选
+    if (filters.value.newsType && !news.news_type.includes(filters.value.newsType)) {
+      return false
+    }
+    
+    // 完成时间筛选
+    if (filters.value.analyzeDate) {
+      const newsDate = new Date(news.analyzed_at).toISOString().split('T')[0]
+      if (newsDate !== filters.value.analyzeDate) {
+        return false
+      }
+    }
+    
+    return true
+  })
+}
+
+// 清除筛选
+const clearFilters = () => {
+  filters.value = {
+    minConfidence: 0,
+    maxConfidence: 100,
+    industryType: '',
+    newsType: '',
+    analyzeDate: ''
+  }
+  filteredNews.value = [...analyzedNews.value]
+}
+
+// 监听原始数据变化，自动更新筛选结果
+watch(analyzedNews, () => {
+  filteredNews.value = [...analyzedNews.value]
+}, { immediate: true })
 </script>
 
 <style scoped>
@@ -361,6 +487,92 @@ const toggleNewsSelection = (newsId: string) => {
 
 .btn-delete:hover {
   background: #c82333;
+}
+
+/* 筛选器样式 */
+.filters-section {
+  background: #f8f9fa;
+  border: 1px solid #e9ecef;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 150px;
+}
+
+.filter-group label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #666;
+  margin-bottom: 2px;
+}
+
+.confidence-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.confidence-input {
+  width: 60px;
+  padding: 6px 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.confidence-input:focus {
+  outline: none;
+  border-color: #3498db;
+  box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
+}
+
+.confidence-unit {
+  font-size: 12px;
+  color: #666;
+  font-weight: 500;
+}
+
+.filter-select {
+  padding: 6px 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 12px;
+  background: white;
+  min-width: 120px;
+}
+
+.filter-select:focus {
+  outline: none;
+  border-color: #3498db;
+  box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
+}
+
+.filter-date {
+  padding: 6px 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 12px;
+  min-width: 120px;
+}
+
+.filter-date:focus {
+  outline: none;
+  border-color: #3498db;
+  box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
 }
 
 /* 任务状态 */
@@ -530,6 +742,17 @@ const toggleNewsSelection = (newsId: string) => {
   font-weight: 600;
   color: #333;
   margin-bottom: 8px;
+}
+
+.title-link {
+  color: #3498db;
+  text-decoration: none;
+  transition: color 0.3s;
+}
+
+.title-link:hover {
+  color: #2980b9;
+  text-decoration: underline;
 }
 
 .result-meta {

@@ -115,6 +115,8 @@ export interface AnalyzedNews {
   news_type: string;
   confidence: number;
   keywords: string;
+  original_url: string;
+  analyzed_at: string;
   created_at: string;
   updated_at: string;
 }

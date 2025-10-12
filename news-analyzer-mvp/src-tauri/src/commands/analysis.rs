@@ -607,11 +607,11 @@ fn build_analysis_prompt(
     let industry_list = industry_types.join("、");
     let news_type_list = news_types.join("、");
     
-    // 限制内容长度，避免超时（安全地处理UTF-8字符边界）
-    let truncated_content = if content.len() > 5000 {
+    // 根据模型能力增加内容长度限制，避免内容被截断（安全地处理UTF-8字符边界）
+    let truncated_content = if content.len() > 15000 {
         // 找到安全的字符边界
         let safe_end = content.char_indices()
-            .find(|(idx, _)| *idx >= 5000)
+            .find(|(idx, _)| *idx >= 15000)
             .map(|(idx, _)| idx)
             .unwrap_or(content.len());
         format!("{}...[内容已截断]", &content[..safe_end])
@@ -631,7 +631,7 @@ fn build_analysis_prompt(
 分析要求：
 1. 仔细阅读全文，不要遗漏任何新闻信息
 2. 识别每条独立的新闻事件或报道
-3. 判断每条新闻是否属于目标行业类型和新闻类型
+3. 为每条新闻选择最贴合的一个行业类型和新闻类型
 4. 提取新闻的核心标题和简洁摘要
 5. 评估分析的可信度
 
@@ -641,10 +641,10 @@ fn build_analysis_prompt(
   "news_list": [
     {{
       "title": "准确的新闻标题",
-      "summary": "简洁的新闻摘要（200字以内，突出关键信息及其中的量化数据）",
+      "summary": "详细的新闻摘要（尽量接近200字，基于原文内容提取事件背景、关键细节、重要数据、影响范围、相关方表态、市场反应等信息，可适度组织语言但不得凭空臆造）",
       "industry_type": "匹配的行业类型",
       "news_type": "匹配的新闻类型", 
-      "confidence": 0.9
+      "confidence": 根据内容匹配度和信息完整性评估的置信度（0.1-1.0之间）
     }}
   ],
   "analysis_summary": "简要总结分析结果"
@@ -759,11 +759,11 @@ fn build_analysis_prompt_with_details(
         .map(|(_id, name, desc)| format!("{}: {}", name, desc))
         .collect();
     
-    // 限制内容长度，避免超时（安全地处理UTF-8字符边界）
-    let truncated_content = if content.len() > 5000 {
+    // 根据模型能力增加内容长度限制，避免内容被截断（安全地处理UTF-8字符边界）
+    let truncated_content = if content.len() > 15000 {
         // 找到安全的字符边界
         let safe_end = content.char_indices()
-            .find(|(idx, _)| *idx >= 5000)
+            .find(|(idx, _)| *idx >= 15000)
             .map(|(idx, _)| idx)
             .unwrap_or(content.len());
         format!("{}...[内容已截断]", &content[..safe_end])
@@ -786,7 +786,7 @@ fn build_analysis_prompt_with_details(
 分析要求：
 1. 仔细阅读全文，不要遗漏任何新闻信息
 2. 识别每条独立的新闻事件或报道
-3. 根据行业类型和新闻类型的描述，判断每条新闻属于哪个类型
+3. 根据行业类型和新闻类型的描述，为每条新闻选择最贴合的一个类型
 4. 提取新闻的核心标题和简洁摘要
 5. 评估分析的可信度
 
@@ -796,10 +796,10 @@ fn build_analysis_prompt_with_details(
   "news_list": [
     {{
       "title": "准确的新闻标题",
-      "summary": "简洁的新闻摘要（200字以内，突出关键信息及其中的量化数据）",
+      "summary": "详细的新闻摘要（尽量接近200字，基于原文内容提取事件背景、关键细节、重要数据、影响范围、相关方表态、市场反应等信息，可适度组织语言但不得凭空臆造）",
       "industry_type": "匹配的行业类型名称",
       "news_type": "匹配的新闻类型名称", 
-      "confidence": 0.9
+      "confidence": 根据内容匹配度和信息完整性评估的置信度（0.1-1.0之间）
     }}
   ],
   "analysis_summary": "简要总结分析结果"
