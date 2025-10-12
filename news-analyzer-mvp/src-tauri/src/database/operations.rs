@@ -856,6 +856,50 @@ impl Database {
         Ok(news_list)
     }
     
+    // 获取所有分析结果（带限制，用于前端显示）
+    pub fn get_all_analyzed_news_with_limit(&self, limit: Option<i32>) -> Result<Vec<AnalyzedNews>> {
+        let conn = self.get_connection();
+        
+        log::info!("开始查询所有分析结果...");
+        
+        // 查询所有必要字段
+        let limit_clause = limit.map(|l| format!(" LIMIT {}", l)).unwrap_or_default();
+        let sql = format!(
+            "SELECT id, task_id, article_id, title, content, summary, is_soft_news, 
+             industry_type, news_type, confidence, keywords, original_url, analyzed_at, created_at, updated_at
+             FROM analyzed_news ORDER BY created_at DESC{}",
+            limit_clause
+        );
+        
+        log::info!("执行SQL: {}", sql);
+        
+        let mut stmt = conn.prepare(&sql)?;
+        let news_list = stmt.query_map([], |row| {
+            Ok(AnalyzedNews {
+                id: row.get(0)?,
+                task_id: row.get(1)?,
+                article_id: row.get(2)?,
+                title: row.get(3)?,
+                content: row.get(4)?,
+                summary: row.get(5)?,
+                is_soft_news: row.get(6)?,
+                industry_type: row.get(7)?,
+                news_type: row.get(8)?,
+                confidence: row.get(9)?,
+                keywords: row.get(10)?,
+                original_url: row.get(11)?,
+                analyzed_at: row.get(12)?,
+                created_at: row.get(13)?,
+                updated_at: row.get(14)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+        
+        log::info!("查询完成，返回 {} 条记录", news_list.len());
+        
+        Ok(news_list)
+    }
+    
     // 更新分析结果（用于数据修复）
     pub fn update_analyzed_news(&self, news: &AnalyzedNews) -> Result<()> {
         let conn = self.get_connection();
@@ -885,5 +929,153 @@ impl Database {
         let conn = self.get_connection();
         conn.execute("DELETE FROM analyzed_news WHERE id = ?1", params![news_id])?;
         Ok(())
+    }
+    
+    // ========== 智能新闻去重操作 ==========
+    
+    // 计算字符串相似度（使用简化的编辑距离算法）
+    fn calculate_similarity(&self, s1: &str, s2: &str) -> f64 {
+        if s1.is_empty() && s2.is_empty() {
+            return 1.0;
+        }
+        if s1.is_empty() || s2.is_empty() {
+            return 0.0;
+        }
+        
+        let len1 = s1.chars().count();
+        let len2 = s2.chars().count();
+        let max_len = std::cmp::max(len1, len2);
+        
+        // 简化的编辑距离计算
+        let mut dp = vec![vec![0; len2 + 1]; len1 + 1];
+        
+        for i in 0..=len1 {
+            dp[i][0] = i;
+        }
+        for j in 0..=len2 {
+            dp[0][j] = j;
+        }
+        
+        let chars1: Vec<char> = s1.chars().collect();
+        let chars2: Vec<char> = s2.chars().collect();
+        
+        for i in 1..=len1 {
+            for j in 1..=len2 {
+                if chars1[i-1] == chars2[j-1] {
+                    dp[i][j] = dp[i-1][j-1];
+                } else {
+                    dp[i][j] = 1 + std::cmp::min(
+                        std::cmp::min(dp[i-1][j], dp[i][j-1]),
+                        dp[i-1][j-1]
+                    );
+                }
+            }
+        }
+        
+        let edit_distance = dp[len1][len2];
+        1.0 - (edit_distance as f64 / max_len as f64)
+    }
+    
+    // 检查是否存在相似的新闻标题（第一阶段快速筛选）- 支持跨批次去重
+    pub fn find_similar_news_candidates(&self, title: &str, task_id: &str, similarity_threshold: f64) -> Result<Vec<AnalyzedNews>> {
+        let conn = self.get_connection();
+        
+        // 计算一个月前的时间戳
+        let one_month_ago = chrono::Utc::now().timestamp() - (30 * 24 * 60 * 60);
+        
+        // 查询当前批次和近一个月的所有新闻
+        let mut stmt = conn.prepare(
+            "SELECT id, task_id, article_id, title, content, summary, is_soft_news, 
+             industry_type, news_type, confidence, keywords, original_url, analyzed_at, created_at, updated_at
+             FROM analyzed_news 
+             WHERE (task_id = ?1 OR created_at >= ?2)
+             ORDER BY created_at ASC"
+        )?;
+        
+        let existing_news = stmt.query_map(params![task_id, one_month_ago], |row| {
+            Ok(AnalyzedNews {
+                id: row.get(0)?,
+                task_id: row.get(1)?,
+                article_id: row.get(2)?,
+                title: row.get(3)?,
+                content: row.get(4)?,
+                summary: row.get(5)?,
+                is_soft_news: row.get(6)?,
+                industry_type: row.get(7)?,
+                news_type: row.get(8)?,
+                confidence: row.get(9)?,
+                keywords: row.get(10)?,
+                original_url: row.get(11)?,
+                analyzed_at: row.get(12)?,
+                created_at: row.get(13)?,
+                updated_at: row.get(14)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+        
+        // 预处理标题：移除常见的标点符号和空格，转换为小写
+        let normalize_title = |s: &str| {
+            s.chars()
+                .filter(|c| !c.is_whitespace() && !matches!(c, '，' | '。' | '！' | '？' | ',' | '.' | '!' | '?' | '：' | ':' | '；' | ';'))
+                .collect::<String>()
+                .to_lowercase()
+        };
+        
+        let normalized_new_title = normalize_title(title);
+        let mut similar_candidates = Vec::new();
+        
+        for news in existing_news {
+            // 跳过同一篇文章的不同新闻（同一文章ID）
+            // 这里我们允许同一篇文章的不同新闻，因为可能包含多个独立事件
+            
+            let normalized_existing_title = normalize_title(&news.title);
+            let similarity = self.calculate_similarity(&normalized_new_title, &normalized_existing_title);
+            
+            if similarity >= similarity_threshold {
+                // 解析 created_at 字符串为时间戳
+                let created_timestamp = news.created_at.parse::<chrono::DateTime<chrono::Utc>>()
+                    .map(|dt| dt.timestamp())
+                    .unwrap_or_else(|_| {
+                        log::warn!("无法解析 created_at 时间戳: {}", news.created_at);
+                        chrono::Utc::now().timestamp()
+                    });
+                
+                let time_diff = chrono::Utc::now().timestamp() - created_timestamp;
+                let days_ago = time_diff / (24 * 60 * 60);
+                
+                if news.task_id == task_id {
+                    log::info!("发现同批次相似新闻候选: '{}' (相似度: {:.2})", news.title, similarity);
+                } else {
+                    log::info!("发现历史相似新闻候选: '{}' (相似度: {:.2}, {}天前)", news.title, similarity, days_ago);
+                }
+                
+                similar_candidates.push(news);
+            }
+        }
+        
+        Ok(similar_candidates)
+    }
+    
+    // 获取近一个月的分析结果统计
+    pub fn get_recent_month_stats(&self) -> Result<(i64, i64)> {
+        let conn = self.get_connection();
+        
+        // 计算一个月前的时间戳
+        let one_month_ago = chrono::Utc::now().timestamp() - (30 * 24 * 60 * 60);
+        
+        // 统计近一个月的任务数量和新闻数量
+        let task_count: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT task_id) FROM analysis_tasks WHERE created_at >= ?1",
+            params![one_month_ago],
+            |row| row.get(0),
+        )?;
+        
+        let news_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM analyzed_news WHERE created_at >= ?1",
+            params![one_month_ago],
+            |row| row.get(0),
+        )?;
+        
+        Ok((task_count, news_count))
     }
 }

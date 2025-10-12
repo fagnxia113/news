@@ -98,10 +98,12 @@ fn main() {
             commands::get_analysis_task,
             commands::get_analysis_tasks,
             commands::get_analyzed_news,
+            commands::get_all_analyzed_news,
             commands::clear_all_analyzed_news,
             commands::delete_analyzed_news,
             commands::delete_multiple_analyzed_news,
             commands::fix_analyzed_news_type_ids,
+            commands::get_recent_month_stats,
             
             // 设置管理
             commands::load_all_settings,

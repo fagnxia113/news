@@ -259,19 +259,17 @@ const loadLatestTask = async () => {
 }
 
 const loadResults = async () => {
-  if (!currentTask.value) {
-    analyzedNews.value = []
-    return
-  }
-
   try {
-    const results = await invoke<AnalyzedNews[]>('get_analyzed_news', {
-      taskId: currentTask.value.id,
-      limit: 100
+    console.log('开始加载所有分析结果...')
+    // 获取所有分析结果，而不仅仅是当前任务的
+    const results = await invoke<AnalyzedNews[]>('get_all_analyzed_news', {
+      limit: 500
     })
+    console.log('获取到的分析结果数量:', results.length)
     analyzedNews.value = results
   } catch (error) {
     console.error('获取分析结果失败:', error)
+    alert('获取分析结果失败: ' + error)
   }
 }
 
