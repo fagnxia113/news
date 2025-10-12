@@ -117,17 +117,12 @@ pub struct AnalyzedNews {
     pub news_type: String,
     pub confidence: f64,
     pub keywords: String,
+    pub original_url: String,
+    pub analyzed_at: String,
     pub created_at: String,
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LlmAnalysisRequest {
-    pub article_content: String,
-    pub industry_types: Vec<String>,
-    pub news_types: Vec<String>,
-    pub original_url: String,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmAnalysisResponse {

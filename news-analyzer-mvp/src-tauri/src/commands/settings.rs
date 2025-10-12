@@ -17,19 +17,6 @@ pub struct LlmConfigInput {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct IndustryTypeInput {
-    pub name: String,
-    pub description: Option<String>,
-    pub icon: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NewsTypeInput {
-    pub name: String,
-    pub description: Option<String>,
-    pub icon: String,
-}
 
 // 添加 LLM 配置
 #[tauri::command]
@@ -88,7 +75,10 @@ pub async fn update_llm_config(
         updated_at: now,
     };
     
-    // TODO: 更新数据库中的配置
+    // 更新数据库中的配置
+    let db = &state.db;
+    db.update_llm_config(&id, &full_config)
+        .map_err(|e| format!("更新 LLM 配置失败: {}", e))?;
     
     Ok("LLM 配置已更新".to_string())
 }
@@ -101,7 +91,10 @@ pub async fn delete_llm_config(
 ) -> Result<String, String> {
     log::info!("删除 LLM 配置: {}", id);
     
-    // TODO: 从数据库删除配置
+    // 从数据库删除配置
+    let db = &state.db;
+    db.delete_llm_config(&id)
+        .map_err(|e| format!("删除 LLM 配置失败: {}", e))?;
     
     Ok("LLM 配置已删除".to_string())
 }
@@ -114,7 +107,10 @@ pub async fn toggle_llm_config(
 ) -> Result<String, String> {
     log::info!("切换 LLM 配置状态: {}", id);
     
-    // TODO: 切换数据库中的启用状态
+    // 切换数据库中的启用状态
+    let db = &state.db;
+    db.toggle_llm_config(&id)
+        .map_err(|e| format!("切换 LLM 配置状态失败: {}", e))?;
     
     Ok("LLM 配置状态已切换".to_string())
 }
@@ -291,10 +287,7 @@ pub async fn test_llm_connection(
 ) -> Result<String, String> {
     log::info!("测试 LLM 连接: {:?}", config);
     
-    // TODO: 实现实际的 LLM 连接测试
-    // 这里可以发送一个简单的请求到 LLM API 来测试连接
-    
-    // 模拟测试
+    // 参数验证
     if config.api_key.is_empty() {
         return Err("API 密钥不能为空".to_string());
     }
@@ -307,14 +300,112 @@ pub async fn test_llm_connection(
         return Err("模型 ID 不能为空".to_string());
     }
     
-    // 简单的 HTTP 请求测试
-    Ok("LLM 连接测试成功".to_string())
+    // 发送真实的测试请求
+    let test_prompt = "请回复一个简单的'测试成功'来验证连接。";
+    
+    // 构建请求体
+    let request_body = serde_json::json!({
+        "model": config.model_id,
+        "messages": [
+            {
+                "role": "user",
+                "content": test_prompt
+            }
+        ],
+        "temperature": 0.1,
+        "max_tokens": 50
+    });
+    
+    // 创建HTTP客户端
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30)) // 测试连接用较短超时
+        .build()
+        .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
+    
+    // 发送请求
+    let response = client
+        .post(&config.endpoint)
+        .header("Authorization", format!("Bearer {}", config.api_key))
+        .header("Content-Type", "application/json")
+        .json(&request_body)
+        .send()
+        .await
+        .map_err(|e| format!("发送请求失败: {}", e))?;
+    
+    // 检查响应状态
+    if !response.status().is_success() {
+        let status = response.status();
+        let error_text = response.text().await.unwrap_or_default();
+        return Err(format!("API 请求失败: {} - {}", status, error_text));
+    }
+    
+    // 解析响应
+    let response_text = response.text().await
+        .map_err(|e| format!("读取响应失败: {}", e))?;
+    
+    log::info!("LLM API 原始响应: {}", response_text);
+    
+    // 检查响应是否为空
+    if response_text.trim().is_empty() {
+        return Err("API 返回了空响应".to_string());
+    }
+    
+    // 尝试解析JSON
+    let api_response: Result<serde_json::Value, serde_json::Error> = serde_json::from_str(&response_text);
+    let api_response = match api_response {
+        Ok(response) => response,
+        Err(e) => {
+            log::error!("JSON解析失败: {}, 原始响应: {}", e, response_text);
+            return Err(format!("API 响应格式错误: {}", e));
+        }
+    };
+    
+    // 检查是否有错误信息
+    if let Some(error) = api_response.get("error") {
+        let error_msg = error.get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("未知错误");
+        return Err(format!("API 返回错误: {}", error_msg));
+    }
+    
+    // 提取内容 - 支持智谱API格式
+    let content = if let Some(reasoning_content) = api_response
+        .get("choices")
+        .and_then(|choices| choices.get(0))
+        .and_then(|choice| choice.get("message"))
+        .and_then(|message| message.get("reasoning_content"))
+        .and_then(|content| content.as_str()) {
+        // 智谱API特殊格式：优先使用reasoning_content
+        log::info!("使用智谱API的reasoning_content字段");
+        reasoning_content
+    } else if let Some(content) = api_response
+        .get("choices")
+        .and_then(|choices| choices.get(0))
+        .and_then(|choice| choice.get("message"))
+        .and_then(|message| message.get("content"))
+        .and_then(|content| content.as_str()) {
+        content
+    } else if let Some(content) = api_response.get("content") {
+        content.as_str().unwrap_or("")
+    } else if let Some(reasoning_content) = api_response.get("reasoning_content") {
+        reasoning_content.as_str().unwrap_or("")
+    } else {
+        ""
+    };
+    
+    if content.is_empty() {
+        log::error!("无法从响应中提取内容，完整响应: {}", api_response);
+        return Err("API 返回了空内容".to_string());
+    }
+    
+    log::info!("LLM 测试响应: {}", content);
+    Ok(format!("LLM 连接测试成功: {}", content))
 }
 
 // 重置设置为默认值
 #[tauri::command]
 pub async fn reset_settings(
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
 ) -> Result<String, String> {
     log::info!("重置所有设置为默认值");
     
@@ -332,8 +423,8 @@ pub async fn export_settings(
     
     // TODO: 从数据库加载设置并导出为 JSON
     
-    let settings = load_all_settings(state).await?;
-    let json = serde_json::to_string_pretty(&settings)
+    let _settings = load_all_settings(state).await?;
+    let json = serde_json::to_string_pretty(&_settings)
         .map_err(|e| format!("序列化设置失败: {}", e))?;
     
     Ok(json)
@@ -343,13 +434,13 @@ pub async fn export_settings(
 #[tauri::command]
 pub async fn import_settings(
     json_data: String,
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
 ) -> Result<String, String> {
     log::info!("导入设置");
     
     // TODO: 解析 JSON 并保存到数据库
     
-    let settings: AllSettings = serde_json::from_str(&json_data)
+    let _settings: AllSettings = serde_json::from_str(&json_data)
         .map_err(|e| format!("解析设置失败: {}", e))?;
     
     // TODO: 批量保存到数据库

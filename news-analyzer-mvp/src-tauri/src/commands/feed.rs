@@ -121,8 +121,6 @@ pub async fn refresh_feed(
     
     log::info!("使用账号: {}", account.name);
     
-    log::info!("使用账号: {}", account.name);
-    
     // 获取文章列表（分页）
     let mut page = 1;
     let mut total_saved = 0;
@@ -235,12 +233,12 @@ pub async fn refresh_all_feeds(state: State<'_, AppState>) -> Result<String, Str
     }
     
     // 获取可用账号
-    let available_accounts = state.db.get_available_accounts().map_err(|e| {
+    let _available_accounts = state.db.get_available_accounts().map_err(|e| {
         log::error!("获取可用账号列表失败: {}", e);
         e.to_string()
     })?;
     
-    if available_accounts.is_empty() {
+    if _available_accounts.is_empty() {
         return Err("所有账号都不可用，请稍后再试或添加新账号".to_string());
     }
     

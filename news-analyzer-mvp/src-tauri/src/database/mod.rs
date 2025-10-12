@@ -1,7 +1,7 @@
 pub mod models;
 pub mod operations;
 
-use rusqlite::{Connection, Result};
+use rusqlite::{Connection, Result, params};
 use std::sync::Mutex;
 
 pub struct Database {
@@ -73,6 +73,9 @@ impl Database {
         
         // 检查并创建设置相关的表
         Self::migrate_settings_tables(conn)?;
+        
+        // 初始化默认数据
+        Self::init_default_data(conn)?;
         
         Ok(())
     }
@@ -230,6 +233,54 @@ impl Database {
         
         // 提交事务
         tx.commit()?;
+        
+        Ok(())
+    }
+    
+    /// 初始化默认数据
+    fn init_default_data(conn: &mut Connection) -> Result<()> {
+        // 检查是否已有行业类型数据
+        let industry_count: i64 = conn.query_row("SELECT COUNT(*) FROM industry_types", [], |row| row.get(0)).unwrap_or(0);
+        if industry_count == 0 {
+            log::info!("初始化默认行业类型数据");
+            let default_industries = vec![
+                ("21a8c321-5b22-4b4a-bd88-6d1c946aad0f", "数据中心", "数据中心建设、运营、基础设施相关", "🏢"),
+                ("ce566a54-bbe7-4d9d-9d54-a83efac31887", "能源电力", "电力供应、能源基础设施、新能源相关", "⚡"),
+                ("0da05043-aa47-42d8-893b-e413821490c8", "云计算", "云服务、算力租赁、云基础设施相关", "☁️"),
+                ("d413ac3c-aa5a-4e7a-894c-2e224f4f892d", "半导体", "芯片制造、半导体设备、电子元件相关", "💾"),
+            ];
+            
+            for (id, name, description, icon) in default_industries {
+                conn.execute(
+                    "INSERT INTO industry_types (id, name, description, icon, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, datetime('now'), datetime('now'))",
+                    params![id, name, description, icon],
+                )?;
+            }
+        }
+        
+        // 检查是否已有新闻类型数据
+        let news_count: i64 = conn.query_row("SELECT COUNT(*) FROM news_types", [], |row| row.get(0)).unwrap_or(0);
+        if news_count == 0 {
+            log::info!("初始化默认新闻类型数据");
+            let default_news_types = vec![
+                ("f7a40872-a1bf-477d-8d83-0726d70f3179", "投资合作", "企业投资、并购、战略合作相关", "🤝"),
+                ("7f08f57b-5d06-42c3-b021-f66b9b5981ae", "项目建设", "新项目建设、扩建、启用相关", "🏗️"),
+                ("215689ec-2f17-4d84-8f1f-139c43f694f6", "技术创新", "技术研发、产品创新、技术突破相关", "🔬"),
+                ("308fa6d9-d258-466a-8661-1b7a83792de9", "市场扩张", "市场进入、业务扩张、国际化相关", "🌍"),
+                ("403dd18e-9958-4b21-8cb8-d962ad2c7a83", "资产交易", "资产买卖、公司收购、股权转让相关", "💰"),
+                ("daf0c2cb-bd7e-412a-9795-f78de35715a0", "产品发布", "新产品发布、服务升级、功能更新相关", "📱"),
+                ("201c04f3-a26b-4c52-beb4-8f2b16736f32", "政策法规", "政策变化、法规更新、合规要求相关", "⚖️"),
+                ("01e0c2a1-cfa6-4a16-b9cb-6e7575620c72", "设备供应", "设备制造、供应链、硬件产品相关", "🔧"),
+                ("1f33bd00-666a-4b42-af8b-6c7c03d0f41c", "运营管理", "企业运营、管理优化、效率提升相关", "📊"),
+            ];
+            
+            for (id, name, description, icon) in default_news_types {
+                conn.execute(
+                    "INSERT INTO news_types (id, name, description, icon, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, datetime('now'), datetime('now'))",
+                    params![id, name, description, icon],
+                )?;
+            }
+        }
         
         Ok(())
     }

@@ -1,6 +1,6 @@
 use crate::database::models::WeChatAccount;
 use crate::state::AppState;
-use crate::weread::client::{WeReadClient, LoginQRCode};
+use crate::weread::client::LoginQRCode;
 use tauri::State;
 use uuid::Uuid;
 use chrono::Utc;

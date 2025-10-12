@@ -6,8 +6,11 @@
         <button class="btn btn-secondary" @click="refreshResults">
           🔄 刷新结果
         </button>
-        <button class="btn btn-danger" @click="clearResults" :disabled="!currentTask">
-          🗑️ 清空结果
+        <button class="btn btn-danger" @click="deleteSelected" :disabled="selectedNews.length === 0">
+          🗑️ 删除选中 ({{ selectedNews.length }})
+        </button>
+        <button class="btn btn-secondary" @click="toggleSelectAll" :disabled="analyzedNews.length === 0">
+          {{ allSelected ? '取消全选' : '全选' }}
         </button>
       </div>
     </div>
@@ -45,14 +48,22 @@
       </div>
 
       <div v-else class="results-list">
-        <div v-for="news in analyzedNews" :key="news.id" class="result-item">
+        <div v-for="news in analyzedNews" :key="news.id" class="result-item" :class="{ 'selected': selectedNews.includes(news.id) }">
           <!-- 调试信息 -->
           <div style="background: #f0f0f0; padding: 8px; margin-bottom: 8px; font-size: 12px; border-radius: 4px;">
             DEBUG: ID={{ news.id }}, TaskID={{ news.task_id }}, ArticleID={{ news.article_id }}
           </div>
           
           <div class="result-header">
-            <h3 class="result-title">{{ news.title }}</h3>
+            <div class="result-title-row">
+              <input 
+                type="checkbox" 
+                :checked="selectedNews.includes(news.id)"
+                @change="toggleNewsSelection(news.id)"
+                class="news-checkbox"
+              />
+              <h3 class="result-title">{{ news.title }}</h3>
+            </div>
             <div class="result-meta">
               <span class="confidence">置信度: {{ (news.confidence * 100).toFixed(1) }}%</span>
               <span class="industry-type">{{ news.industry_type }}</span>
@@ -86,14 +97,19 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import type { AnalysisTask, AnalyzedNews } from '../types'
+import type { AnalysisTask, AnalyzedNews, IndustryType, NewsType } from '../types'
 
 const currentTask = ref<AnalysisTask | null>(null)
 const analyzedNews = ref<AnalyzedNews[]>([])
+const selectedNews = ref<string[]>([])
 
 const progressPercentage = computed(() => {
   if (!currentTask.value) return 0
   return (currentTask.value.processed_articles / currentTask.value.total_articles) * 100
+})
+
+const allSelected = computed(() => {
+  return analyzedNews.value.length > 0 && selectedNews.value.length === analyzedNews.value.length
 })
 
 // 实时进度更新
@@ -138,9 +154,10 @@ watch(currentTask, (newTask) => {
   }
 })
 
-onMounted(() => {
-  loadLatestTask()
-  loadResults()
+onMounted(async () => {
+  // 直接加载任务和结果，不再需要类型数据
+  await loadLatestTask()
+  await loadResults()
 })
 
 onUnmounted(() => {
@@ -199,6 +216,7 @@ const clearResults = async () => {
   }
 }
 
+
 const getStatusText = (status: string) => {
   const statusMap: Record<string, string> = {
     pending: '等待中',
@@ -207,6 +225,71 @@ const getStatusText = (status: string) => {
     failed: '失败'
   }
   return statusMap[status] || status
+}
+
+const deleteNews = async (newsId: string) => {
+  if (!confirm('确定要删除这条分析结果吗？')) {
+    return
+  }
+
+  try {
+    await invoke('delete_analyzed_news', { newsId })
+    // 从本地数组中移除该条目
+    const index = analyzedNews.value.findIndex(news => news.id === newsId)
+    if (index > -1) {
+      analyzedNews.value.splice(index, 1)
+    }
+    alert('分析结果已删除')
+  } catch (error) {
+    console.error('删除分析结果失败:', error)
+    alert('删除失败: ' + error)
+  }
+}
+
+const toggleSelectAll = () => {
+  if (allSelected.value) {
+    // 取消全选
+    selectedNews.value = []
+  } else {
+    // 全选
+    selectedNews.value = analyzedNews.value.map(news => news.id)
+  }
+}
+
+const deleteSelected = async () => {
+  if (selectedNews.value.length === 0) {
+    return
+  }
+
+  if (!confirm(`确定要删除选中的 ${selectedNews.value.length} 条分析结果吗？`)) {
+    return
+  }
+
+  try {
+    await invoke('delete_multiple_analyzed_news', { newsIds: selectedNews.value })
+    
+    // 从本地数组中移除已删除的条目
+    analyzedNews.value = analyzedNews.value.filter(news => !selectedNews.value.includes(news.id))
+    
+    // 清空选中状态
+    selectedNews.value = []
+    
+    alert(`成功删除分析结果`)
+  } catch (error) {
+    console.error('批量删除分析结果失败:', error)
+    alert('删除失败: ' + error)
+  }
+}
+
+const toggleNewsSelection = (newsId: string) => {
+  const index = selectedNews.value.indexOf(newsId)
+  if (index > -1) {
+    // 取消选中
+    selectedNews.value.splice(index, 1)
+  } else {
+    // 选中
+    selectedNews.value.push(newsId)
+  }
 }
 </script>
 
@@ -265,6 +348,19 @@ const getStatusText = (status: string) => {
 .btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.btn-delete {
+  background: #dc3545;
+  color: white;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  margin-left: auto;
+}
+
+.btn-delete:hover {
+  background: #c82333;
 }
 
 /* 任务状态 */
@@ -398,6 +494,31 @@ const getStatusText = (status: string) => {
 .result-item:hover {
   border-color: #3498db;
   box-shadow: 0 2px 8px rgba(52, 152, 219, 0.1);
+}
+
+.result-item.selected {
+  border-color: #3498db;
+  background-color: #f8f9ff;
+  box-shadow: 0 2px 8px rgba(52, 152, 219, 0.15);
+}
+
+.result-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.news-checkbox {
+  margin-top: 2px;
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+  accent-color: #3498db;
+}
+
+.news-checkbox:checked {
+  accent-color: #3498db;
 }
 
 .result-header {

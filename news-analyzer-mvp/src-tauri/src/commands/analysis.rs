@@ -93,17 +93,6 @@ pub async fn get_analyzed_news(
         .map_err(|e| format!("获取分析结果失败: {}", e))
 }
 
-// 删除分析结果
-#[tauri::command]
-pub async fn delete_analyzed_news(
-    id: String,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let db = &state.db;
-    // 这里需要实现删除单个分析结果的方法
-    // 暂时返回成功
-    Ok(())
-}
 
 // 清空所有分析结果
 #[tauri::command]
@@ -123,6 +112,132 @@ pub async fn clear_all_analyzed_news(
     }
 }
 
+// 删除单个分析结果
+#[tauri::command]
+pub async fn delete_analyzed_news(
+    news_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let db = &state.db;
+    db.delete_analyzed_news(&news_id)
+        .map_err(|e| format!("删除分析结果失败: {}", e))
+}
+
+// 批量删除分析结果
+#[tauri::command]
+pub async fn delete_multiple_analyzed_news(
+    news_ids: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let db = &state.db;
+    let mut success_count = 0;
+    let mut error_count = 0;
+    
+    for news_id in news_ids {
+        match db.delete_analyzed_news(&news_id) {
+            Ok(_) => success_count += 1,
+            Err(_) => error_count += 1,
+        }
+    }
+    
+    Ok(format!("批量删除完成！成功删除 {} 条，失败 {} 条", success_count, error_count))
+}
+
+// 修复分析结果中的类型ID问题
+#[tauri::command]
+pub async fn fix_analyzed_news_type_ids(
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let db = &state.db;
+    
+    log::info!("开始修复分析结果中的类型ID问题");
+    
+    // 首先运行数据库迁移以确保字段存在
+    if let Err(e) = db.migrate_analyzed_news_table() {
+        log::warn!("数据库迁移失败: {}, 继续尝试修复", e);
+    }
+    
+    // 获取所有分析结果
+    let all_analyzed_news = db.get_all_analyzed_news()
+        .map_err(|e| format!("获取所有分析结果失败: {}", e))?;
+    
+    // 获取所有行业类型和新闻类型
+    let industry_types = db.get_all_industry_types()
+        .map_err(|e| format!("获取行业类型失败: {}", e))?;
+    let news_types = db.get_all_news_types()
+        .map_err(|e| format!("获取新闻类型失败: {}", e))?;
+    
+    // 创建名称到ID的映射
+    let industry_name_to_id: std::collections::HashMap<String, String> = industry_types.iter()
+        .map(|t| (t.name.clone(), t.id.clone()))
+        .collect();
+    
+    let news_type_name_to_id: std::collections::HashMap<String, String> = news_types.iter()
+        .map(|t| (t.name.clone(), t.id.clone()))
+        .collect();
+    
+    let mut fixed_count = 0;
+    let mut error_count = 0;
+    
+    for news in all_analyzed_news {
+        let mut needs_update = false;
+        let mut updated_news = news.clone();
+        
+        // 检查并修复行业类型
+        if !industry_types.iter().any(|t| t.id == news.industry_type) {
+            // 如果当前值不是有效的ID，尝试作为名称查找对应的ID
+            if let Some(industry_id) = industry_name_to_id.get(&news.industry_type) {
+                updated_news.industry_type = industry_id.clone();
+                needs_update = true;
+                log::info!("修复行业类型: {} -> {}", news.industry_type, industry_id);
+            } else {
+                // 如果也找不到对应的名称，使用第一个行业类型ID
+                if let Some(first_industry) = industry_types.first() {
+                    updated_news.industry_type = first_industry.id.clone();
+                    needs_update = true;
+                    log::warn!("无法识别的行业类型: {}, 使用默认值: {}", news.industry_type, first_industry.name);
+                }
+            }
+        }
+        
+        // 检查并修复新闻类型
+        if !news_types.iter().any(|t| t.id == news.news_type) {
+            // 如果当前值不是有效的ID，尝试作为名称查找对应的ID
+            if let Some(news_type_id) = news_type_name_to_id.get(&news.news_type) {
+                updated_news.news_type = news_type_id.clone();
+                needs_update = true;
+                log::info!("修复新闻类型: {} -> {}", news.news_type, news_type_id);
+            } else {
+                // 如果也找不到对应的名称，使用第一个新闻类型ID
+                if let Some(first_news_type) = news_types.first() {
+                    updated_news.news_type = first_news_type.id.clone();
+                    needs_update = true;
+                    log::warn!("无法识别的新闻类型: {}, 使用默认值: {}", news.news_type, first_news_type.name);
+                }
+            }
+        }
+        
+        // 如果需要更新，执行数据库更新
+        if needs_update {
+            match db.update_analyzed_news(&updated_news) {
+                Ok(_) => {
+                    fixed_count += 1;
+                    log::info!("成功修复分析结果: {}", news.title);
+                }
+                Err(e) => {
+                    error_count += 1;
+                    log::error!("修复分析结果失败: {}, 错误: {}", news.title, e);
+                }
+            }
+        }
+    }
+    
+    let message = format!("修复完成！成功修复 {} 条记录，失败 {} 条记录", fixed_count, error_count);
+    log::info!("{}", message);
+    
+    Ok(message)
+}
+
 // 运行分析任务
 async fn run_analysis(
     db: &Arc<crate::database::Database>,
@@ -131,17 +246,24 @@ async fn run_analysis(
     industry_types: &[String],
     news_types: &[String],
 ) -> Result<()> {
+    log::info!("开始运行分析任务: {}, 文章数量: {}", task_id, article_ids.len());
+    
     // 更新任务状态为运行中
     db.update_analysis_task_status(task_id, "running", 0, 0, 0, None)?;
     
-    let total_articles = article_ids.len();
+    let _total_articles = article_ids.len();
     let mut processed_articles = 0;
     let mut success_count = 0;
     let mut failed_count = 0;
     
-    for (index, article_id) in article_ids.iter().enumerate() {
+    // 获取所有文章
+    let articles = db.get_all_articles(1000)?;
+    log::info!("数据库中共有 {} 篇文章", articles.len());
+    
+    for article_id in article_ids.iter() {
+        log::info!("处理文章ID: {}", article_id);
+        
         // 获取文章信息
-        let articles = db.get_all_articles(1000)?; // 获取所有文章，然后筛选
         let article = articles.iter().find(|a| &a.id == article_id);
         
         if let Some(article) = article {
@@ -151,29 +273,42 @@ async fn run_analysis(
                     // 调用LLM分析
                     match analyze_with_llm(db, &content, industry_types, news_types, &article.url).await {
                         Ok(response) => {
-                            // 保存分析结果
-                            for news_item in response.news_list {
+                            log::info!("LLM分析成功，提取到 {} 条新闻", response.news_list.len());
+                            
+                            // 保存分析结果 - 直接使用LLM返回的类型名称
+                            for (index, news_item) in response.news_list.iter().enumerate() {
+                                log::info!("保存第 {} 条分析结果: {}", index + 1, news_item.title);
+                                
                                 let analyzed_news = AnalyzedNews {
                                     id: uuid::Uuid::new_v4().to_string(),
                                     task_id: task_id.to_string(),
                                     article_id: article_id.clone(),
-                                    title: news_item.title,
+                                    title: news_item.title.clone(),
                                     content: content.clone(),
-                                    summary: news_item.summary,
+                                    summary: news_item.summary.clone(),
                                     is_soft_news: false, // 这里可以根据LLM响应设置
-                                    industry_type: news_item.industry_type,
-                                    news_type: news_item.news_type,
+                                    industry_type: news_item.industry_type.clone(), // 直接使用名称
+                                    news_type: news_item.news_type.clone(), // 直接使用名称
                                     confidence: news_item.confidence,
                                     keywords: "".to_string(), // 可以从LLM响应中提取
+                                    original_url: article.url.clone(),
+                                    analyzed_at: chrono::Utc::now().to_rfc3339(),
                                     created_at: chrono::Utc::now().to_rfc3339(),
                                     updated_at: chrono::Utc::now().to_rfc3339(),
                                 };
                                 
-                                if let Err(e) = db.insert_analyzed_news(&analyzed_news) {
-                                    log::error!("保存分析结果失败: {}", e);
+                                match db.insert_analyzed_news(&analyzed_news) {
+                                    Ok(_) => {
+                                        log::info!("成功保存分析结果: {} (行业: {}, 新闻: {})", 
+                                            news_item.title, news_item.industry_type, news_item.news_type);
+                                    }
+                                    Err(e) => {
+                                        log::error!("保存分析结果失败: {}, 标题: {}", e, news_item.title);
+                                    }
                                 }
                             }
                             success_count += 1;
+                            log::info!("文章 {} 分析完成，成功保存 {} 条结果", article_id, response.news_list.len());
                         }
                         Err(e) => {
                             log::error!("LLM分析失败: {}", e);
@@ -265,10 +400,14 @@ async fn analyze_with_llm(
     content: &str,
     industry_types: &[String],
     news_types: &[String],
-    original_url: &str,
+    _original_url: &str,
 ) -> Result<LlmAnalysisResponse> {
+    // 获取类型详细信息
+    let industry_details = get_industry_type_details(db, industry_types)?;
+    let news_type_details = get_news_type_details(db, news_types)?;
+    
     // 构建提示词
-    let prompt = build_analysis_prompt(content, industry_types, news_types);
+    let prompt = build_analysis_prompt_with_details(content, &industry_details, &news_type_details);
     
     // 调用真实的LLM API，传入数据库实例
     call_llm_api(db, &prompt).await
@@ -278,6 +417,20 @@ async fn analyze_with_llm(
 async fn call_llm_api(db: &Arc<crate::database::Database>, prompt: &str) -> Result<LlmAnalysisResponse> {
     // 从数据库获取启用的LLM配置
     let (api_key, endpoint, model_id, temperature, max_tokens) = get_enabled_llm_config(db)?;
+    
+    log::info!("LLM配置 - API Key: {}, Endpoint: {}, Model: {}, Temperature: {}, Max Tokens: {}", 
+              &api_key[..8], endpoint, model_id, temperature, max_tokens);
+    
+    // 根据模型调整max_tokens，避免截断
+    let adjusted_max_tokens = if model_id.contains("glm-4.5-plus") {
+        std::cmp::min(max_tokens, 8192) // glm-4.5-plus支持8192
+    } else if model_id.contains("glm-4") {
+        std::cmp::min(max_tokens, 4096) // glm-4支持4096
+    } else {
+        max_tokens // 其他模型使用原设置
+    };
+    
+    log::info!("调整后的max_tokens: {} (模型: {})", adjusted_max_tokens, model_id);
     
     // 构建请求体
     let request_body = serde_json::json!({
@@ -289,12 +442,14 @@ async fn call_llm_api(db: &Arc<crate::database::Database>, prompt: &str) -> Resu
             }
         ],
         "temperature": temperature,
-        "max_tokens": max_tokens
+        "max_tokens": adjusted_max_tokens
     });
+    
+    log::info!("LLM请求体: {}", serde_json::to_string_pretty(&request_body)?);
     
     // 创建HTTP客户端
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60))
+        .timeout(std::time::Duration::from_secs(180)) // 增加到180秒
         .build()?;
     
     // 发送请求
@@ -306,26 +461,59 @@ async fn call_llm_api(db: &Arc<crate::database::Database>, prompt: &str) -> Resu
         .send()
         .await?;
     
+    let status = response.status();
+    log::info!("LLM响应状态: {}", status);
+    
     // 检查响应状态
-    if !response.status().is_success() {
-        let status = response.status();
+    if !status.is_success() {
         let error_text = response.text().await.unwrap_or_default();
+        log::error!("LLM API 错误响应: {}", error_text);
         return Err(anyhow::anyhow!("LLM API 请求失败: {} - {}", status, error_text));
     }
     
     // 解析响应
     let response_text = response.text().await?;
-    let api_response: serde_json::Value = serde_json::from_str(&response_text)
-        .map_err(|e| anyhow::anyhow!("解析 LLM 响应失败: {}", e))?;
+    log::info!("LLM原始响应文本: {}", response_text);
     
-    // 提取内容
-    let content = api_response
+    let api_response: serde_json::Value = serde_json::from_str(&response_text)
+        .map_err(|e| {
+            log::error!("解析 LLM 响应 JSON 失败: {}, 原始文本: {}", e, response_text);
+            anyhow::anyhow!("解析 LLM 响应失败: {}", e)
+        })?;
+    
+    log::info!("LLM响应JSON: {}", serde_json::to_string_pretty(&api_response)?);
+    
+    // 提取内容 - 支持智谱API格式
+    let content = if let Some(reasoning_content) = api_response
+        .get("choices")
+        .and_then(|choices| choices.get(0))
+        .and_then(|choice| choice.get("message"))
+        .and_then(|message| message.get("reasoning_content"))
+        .and_then(|content| content.as_str()) {
+        // 智谱API特殊格式：优先使用reasoning_content
+        log::info!("使用智谱API的reasoning_content字段");
+        reasoning_content
+    } else if let Some(content) = api_response
         .get("choices")
         .and_then(|choices| choices.get(0))
         .and_then(|choice| choice.get("message"))
         .and_then(|message| message.get("content"))
-        .and_then(|content| content.as_str())
-        .unwrap_or("");
+        .and_then(|content| content.as_str()) {
+        content
+    } else if let Some(content) = api_response.get("content") {
+        content.as_str().unwrap_or("")
+    } else if let Some(reasoning_content) = api_response.get("reasoning_content") {
+        reasoning_content.as_str().unwrap_or("")
+    } else {
+        ""
+    };
+    
+    log::info!("提取的内容: '{}'", content);
+    
+    if content.is_empty() {
+        log::error!("LLM返回的内容为空，可能是API配置问题或模型不支持");
+        return Err(anyhow::anyhow!("LLM返回的内容为空"));
+    }
     
     // 解析LLM返回的JSON
     parse_llm_response(content)
@@ -333,50 +521,81 @@ async fn call_llm_api(db: &Arc<crate::database::Database>, prompt: &str) -> Resu
 
 // 解析LLM响应
 fn parse_llm_response(content: &str) -> Result<LlmAnalysisResponse> {
-    // 尝试从响应中提取JSON
-    let json_start = content.find('{');
-    let json_end = content.rfind('}');
+    log::info!("LLM原始响应: {}", content);
     
-    if let (Some(start), Some(end)) = (json_start, json_end) {
-        let json_str = &content[start..=end];
-        
-        // 解析JSON
-        let parsed: serde_json::Value = serde_json::from_str(json_str)
-            .map_err(|e| anyhow::anyhow!("解析 LLM JSON 响应失败: {}", e))?;
-        
-        // 转换为我们的结构
-        let has_news = parsed.get("has_news")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        
-        let news_list = parsed.get("news_list")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter().filter_map(|item| {
-                    Some(AnalyzedNewsItem {
-                        title: item.get("title")?.as_str()?.to_string(),
-                        summary: item.get("summary")?.as_str()?.to_string(),
-                        industry_type: item.get("industry_type")?.as_str()?.to_string(),
-                        news_type: item.get("news_type")?.as_str()?.to_string(),
-                        confidence: item.get("confidence")?.as_f64().unwrap_or(0.0),
-                    })
-                }).collect()
-            })
-            .unwrap_or_default();
-        
-        let analysis_summary = parsed.get("analysis_summary")
-            .and_then(|v| v.as_str())
-            .unwrap_or("分析完成")
-            .to_string();
-        
-        Ok(LlmAnalysisResponse {
-            has_news,
-            news_list,
-            analysis_summary,
-        })
+    // 尝试多种方式提取JSON
+    let json_str = if let Some(start) = content.find("```json") {
+        // 处理markdown格式的JSON
+        let start = start + 7;
+        if let Some(end) = content[start..].find("```") {
+            &content[start..start + end]
+        } else {
+            &content[start..]
+        }
+    } else if let Some(start) = content.find('{') {
+        // 处理普通JSON
+        if let Some(end) = content.rfind('}') {
+            &content[start..=end]
+        } else {
+            &content[start..]
+        }
     } else {
-        Err(anyhow::anyhow!("无法从 LLM 响应中提取有效的 JSON"))
-    }
+        return Err(anyhow::anyhow!("无法从 LLM 响应中找到 JSON 格式"));
+    };
+    
+    log::info!("提取的JSON字符串: {}", json_str);
+    
+    // 清理JSON字符串
+    let cleaned_json = json_str
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("");
+    
+    log::info!("清理后的JSON: {}", cleaned_json);
+    
+    // 解析JSON
+    let parsed: serde_json::Value = serde_json::from_str(&cleaned_json)
+        .map_err(|e| {
+            log::error!("JSON解析失败: {}, 原始内容: {}", e, cleaned_json);
+            anyhow::anyhow!("解析 LLM JSON 响应失败: {}", e)
+        })?;
+    
+    log::info!("JSON解析成功: {}", parsed);
+    
+    // 转换为我们的结构
+    let has_news = parsed.get("has_news")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    
+    let news_list: Vec<AnalyzedNewsItem> = parsed.get("news_list")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter().filter_map(|item| {
+                Some(AnalyzedNewsItem {
+                    title: item.get("title")?.as_str()?.to_string(),
+                    summary: item.get("summary")?.as_str()?.to_string(),
+                    industry_type: item.get("industry_type")?.as_str()?.to_string(),
+                    news_type: item.get("news_type")?.as_str()?.to_string(),
+                    confidence: item.get("confidence")?.as_f64().unwrap_or(0.0),
+                })
+            }).collect()
+        })
+        .unwrap_or_default();
+    
+    let analysis_summary = parsed.get("analysis_summary")
+        .and_then(|v| v.as_str())
+        .unwrap_or("分析完成")
+        .to_string();
+    
+    log::info!("解析结果: has_news={}, news_list_len={}, summary={}", 
+              has_news, news_list.len(), analysis_summary);
+    
+    Ok(LlmAnalysisResponse {
+        has_news,
+        news_list,
+        analysis_summary,
+    })
 }
 
 // 构建分析提示词
@@ -388,40 +607,57 @@ fn build_analysis_prompt(
     let industry_list = industry_types.join("、");
     let news_type_list = news_types.join("、");
     
+    // 限制内容长度，避免超时（安全地处理UTF-8字符边界）
+    let truncated_content = if content.len() > 5000 {
+        // 找到安全的字符边界
+        let safe_end = content.char_indices()
+            .find(|(idx, _)| *idx >= 5000)
+            .map(|(idx, _)| idx)
+            .unwrap_or(content.len());
+        format!("{}...[内容已截断]", &content[..safe_end])
+    } else {
+        content.to_string()
+    };
+    
     format!(
-        r#"请分析以下文章内容，提取其中的新闻信息。
+        r#"你是专业的新闻分析专家。请仔细分析以下文章内容，提取其中符合目标行业类型和新闻类型的所有新闻信息。
 
 文章内容：
 {}
 
-请按照以下要求进行分析：
-1. 判断文章是否包含真实的新闻信息
-2. 如果包含新闻，提取每条新闻的标题、摘要
-3. 判断每条新闻的行业类型：{}
-4. 判断每条新闻的新闻类型：{}
-5. 评估分析结果的可信度（0-1之间的数值）
+目标行业类型：{}
+目标新闻类型：{}
+
+分析要求：
+1. 仔细阅读全文，不要遗漏任何新闻信息
+2. 识别每条独立的新闻事件或报道
+3. 判断每条新闻是否属于目标行业类型和新闻类型
+4. 提取新闻的核心标题和简洁摘要
+5. 评估分析的可信度
 
 请以JSON格式返回结果：
 {{
   "has_news": true/false,
   "news_list": [
     {{
-      "title": "新闻标题",
-      "summary": "新闻摘要",
-      "industry_type": "行业类型",
-      "news_type": "新闻类型",
-      "confidence": 0.85
+      "title": "准确的新闻标题",
+      "summary": "简洁的新闻摘要（200字以内，突出关键信息及其中的量化数据）",
+      "industry_type": "匹配的行业类型",
+      "news_type": "匹配的新闻类型", 
+      "confidence": 0.9
     }}
   ],
-  "analysis_summary": "分析总结"
+  "analysis_summary": "简要总结分析结果"
 }}
 
-注意：
-- 如果文章不包含真实新闻，has_news设为false，news_list为空数组
-- 如果文章包含多条新闻，请全部提取
-- 行业类型和新闻类型必须从给定的列表中选择
-- confidence表示分析结果的可信度"#,
-        content, industry_list, news_type_list
+重要提醒：
+- 务必提取所有符合条件的新闻，不要遗漏
+- 每条新闻都要有明确的标题和摘要
+- industry_type和news_type必须从目标列表中精确匹配
+- confidence基于内容匹配度和信息完整性
+- 如果没有任何符合条件的新闻，has_news设为false，news_list为空数组
+- 确保JSON格式正确，便于程序解析"#,
+        truncated_content, industry_list, news_type_list
     )
 }
 
@@ -431,6 +667,155 @@ pub struct AnalysisRequest {
     pub article_ids: Vec<String>,
     pub industry_type_ids: Vec<String>,
     pub news_type_ids: Vec<String>,
+}
+
+// 获取行业类型详细信息
+fn get_industry_type_details(db: &Arc<crate::database::Database>, industry_ids: &[String]) -> Result<Vec<(String, String, String)>> {
+    let industries = db.get_all_industry_types()?;
+    let mut details = Vec::new();
+    
+    for industry in industries {
+        if industry_ids.contains(&industry.id) {
+            details.push((industry.id, industry.name, industry.description.unwrap_or_default()));
+        }
+    }
+    
+    Ok(details)
+}
+
+// 获取新闻类型详细信息
+fn get_news_type_details(db: &Arc<crate::database::Database>, news_type_ids: &[String]) -> Result<Vec<(String, String, String)>> {
+    let news_types = db.get_all_news_types()?;
+    let mut details = Vec::new();
+    
+    for news_type in news_types {
+        if news_type_ids.contains(&news_type.id) {
+            details.push((news_type.id, news_type.name, news_type.description.unwrap_or_default()));
+        }
+    }
+    
+    Ok(details)
+}
+
+// 根据名称查找行业类型ID（支持复合类型名称）
+fn find_industry_id_by_name(industry_details: &[(String, String, String)], name: &str) -> Option<String> {
+    // 首先尝试精确匹配
+    for (id, type_name, _) in industry_details {
+        if type_name == name {
+            return Some(id.clone());
+        }
+    }
+    
+    // 如果是复合类型名称（如"人工智能, 数据中心"），尝试匹配第一个类型
+    if name.contains(", ") {
+        let first_type = name.split(", ").next().unwrap_or(name);
+        for (id, type_name, _) in industry_details {
+            if type_name == first_type {
+                log::info!("复合类型名称 '{}' 匹配到第一个类型 '{}'", name, first_type);
+                return Some(id.clone());
+            }
+        }
+    }
+    
+    None
+}
+
+// 根据名称查找新闻类型ID（支持复合类型名称）
+fn find_news_type_id_by_name(news_type_details: &[(String, String, String)], name: &str) -> Option<String> {
+    // 首先尝试精确匹配
+    for (id, type_name, _) in news_type_details {
+        if type_name == name {
+            return Some(id.clone());
+        }
+    }
+    
+    // 如果是复合类型名称（如"市场动态, 战略合作"），尝试匹配第一个类型
+    if name.contains(", ") {
+        let first_type = name.split(", ").next().unwrap_or(name);
+        for (id, type_name, _) in news_type_details {
+            if type_name == first_type {
+                log::info!("复合类型名称 '{}' 匹配到第一个类型 '{}'", name, first_type);
+                return Some(id.clone());
+            }
+        }
+    }
+    
+    None
+}
+
+// 构建带详细信息的分析提示词
+fn build_analysis_prompt_with_details(
+    content: &str,
+    industry_details: &[(String, String, String)],
+    news_type_details: &[(String, String, String)],
+) -> String {
+    // 构建行业类型描述
+    let industry_descriptions: Vec<String> = industry_details.iter()
+        .map(|(_id, name, desc)| format!("{}: {}", name, desc))
+        .collect();
+    
+    // 构建新闻类型描述
+    let news_type_descriptions: Vec<String> = news_type_details.iter()
+        .map(|(_id, name, desc)| format!("{}: {}", name, desc))
+        .collect();
+    
+    // 限制内容长度，避免超时（安全地处理UTF-8字符边界）
+    let truncated_content = if content.len() > 5000 {
+        // 找到安全的字符边界
+        let safe_end = content.char_indices()
+            .find(|(idx, _)| *idx >= 5000)
+            .map(|(idx, _)| idx)
+            .unwrap_or(content.len());
+        format!("{}...[内容已截断]", &content[..safe_end])
+    } else {
+        content.to_string()
+    };
+    
+    format!(
+        r#"你是专业的新闻分析专家。请仔细分析以下文章内容，提取其中符合目标行业类型和新闻类型的所有新闻信息。
+
+文章内容：
+{}
+
+目标行业类型：
+{}
+
+目标新闻类型：
+{}
+
+分析要求：
+1. 仔细阅读全文，不要遗漏任何新闻信息
+2. 识别每条独立的新闻事件或报道
+3. 根据行业类型和新闻类型的描述，判断每条新闻属于哪个类型
+4. 提取新闻的核心标题和简洁摘要
+5. 评估分析的可信度
+
+请以JSON格式返回结果：
+{{
+  "has_news": true/false,
+  "news_list": [
+    {{
+      "title": "准确的新闻标题",
+      "summary": "简洁的新闻摘要（200字以内，突出关键信息及其中的量化数据）",
+      "industry_type": "匹配的行业类型名称",
+      "news_type": "匹配的新闻类型名称", 
+      "confidence": 0.9
+    }}
+  ],
+  "analysis_summary": "简要总结分析结果"
+}}
+
+重要提醒：
+- 务必提取所有符合条件的新闻，不要遗漏
+- 每条新闻都要有明确的标题和摘要
+- industry_type和news_type返回类型名称即可
+- confidence基于内容匹配度和信息完整性
+- 如果没有任何符合条件的新闻，has_news设为false，news_list为空数组
+- 确保JSON格式正确，便于程序解析"#,
+        truncated_content,
+        industry_descriptions.join("\n"),
+        news_type_descriptions.join("\n")
+    )
 }
 
 // 获取启用的LLM配置
@@ -467,9 +852,9 @@ fn get_enabled_llm_config(db: &Arc<crate::database::Database>) -> Result<(String
                 .parse::<f64>()
                 .unwrap_or(0.7);
             let max_tokens = std::env::var("OPENAI_MAX_TOKENS")
-                .unwrap_or_else(|_| "2000".to_string())
+                .unwrap_or_else(|_| "3000".to_string())
                 .parse::<i32>()
-                .unwrap_or(2000);
+                .unwrap_or(3000);
             
             if api_key == "sk-YourOpenAIApiKeyHere" {
                 return Err(anyhow::anyhow!("请在设置中配置有效的LLM API密钥"));
@@ -478,11 +863,4 @@ fn get_enabled_llm_config(db: &Arc<crate::database::Database>) -> Result<(String
             Ok((api_key, endpoint, model_id, temperature, max_tokens))
         }
     }
-}
-
-// 辅助函数：从类型列表中查找名称
-fn find_type_name_by_id<T>(types: &[T], id: &str, name: &str) -> String {
-    // 这里应该根据ID查找对应的名称
-    // 暂时返回ID本身
-    id.to_string()
 }

@@ -129,6 +129,8 @@ CREATE TABLE IF NOT EXISTS analyzed_news (
     news_type TEXT NOT NULL,
     confidence REAL NOT NULL DEFAULT 0.0,
     keywords TEXT,
+    original_url TEXT NOT NULL,
+    analyzed_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (task_id) REFERENCES analysis_tasks(id) ON DELETE CASCADE

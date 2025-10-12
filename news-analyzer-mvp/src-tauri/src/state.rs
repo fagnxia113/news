@@ -12,6 +12,10 @@ pub struct AppState {
 impl AppState {
     pub fn new(db_path: &str) -> anyhow::Result<Self> {
         let db = Arc::new(Database::new(db_path)?);
+        
+        // 执行数据库迁移
+        db.migrate_analyzed_news_table()?;
+        
         let weread_client = Arc::new(Mutex::new(WeReadClient::new("https://weread.111965.xyz")));
         let account_manager = Arc::new(Mutex::new(AccountManager::new()));
         

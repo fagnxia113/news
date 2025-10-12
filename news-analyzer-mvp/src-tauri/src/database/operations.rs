@@ -667,10 +667,11 @@ impl Database {
     // 分析结果操作
     pub fn insert_analyzed_news(&self, news: &AnalyzedNews) -> Result<()> {
         let conn = self.get_connection();
+        
         conn.execute(
             "INSERT INTO analyzed_news (id, task_id, article_id, title, content, summary, 
-             is_soft_news, industry_type, news_type, confidence, keywords, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             is_soft_news, industry_type, news_type, confidence, keywords, original_url, analyzed_at, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 news.id,
                 news.task_id,
@@ -683,6 +684,8 @@ impl Database {
                 news.news_type,
                 news.confidence,
                 news.keywords,
+                news.original_url,
+                news.analyzed_at,
                 news.created_at,
                 news.updated_at,
             ],
@@ -695,7 +698,7 @@ impl Database {
         let limit_clause = limit.map(|l| format!(" LIMIT {}", l)).unwrap_or_default();
         let sql = format!(
             "SELECT id, task_id, article_id, title, content, summary, is_soft_news, 
-             industry_type, news_type, confidence, keywords, created_at, updated_at
+             industry_type, news_type, confidence, keywords, original_url, analyzed_at, created_at, updated_at
              FROM analyzed_news WHERE task_id = ?1 ORDER BY created_at DESC{}",
             limit_clause
         );
@@ -714,8 +717,10 @@ impl Database {
                 news_type: row.get(8)?,
                 confidence: row.get(9)?,
                 keywords: row.get(10)?,
-                created_at: row.get(11)?,
-                updated_at: row.get(12)?,
+                original_url: row.get(11)?,
+                analyzed_at: row.get(12)?,
+                created_at: row.get(13)?,
+                updated_at: row.get(14)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -732,13 +737,43 @@ impl Database {
         Ok(rows_affected)
     }
     
+    // 数据库迁移方法
+    pub fn migrate_analyzed_news_table(&self) -> Result<()> {
+        let conn = self.get_connection();
+        
+        // 检查所有字段是否存在
+        let mut stmt = conn.prepare("PRAGMA table_info(analyzed_news)")?;
+        let columns = stmt.query_map([], |row| {
+            let column_name: String = row.get(1)?;
+            Ok(column_name)
+        })?;
+        
+        // 收集所有列名
+        let column_names: Result<Vec<String>, _> = columns.collect();
+        let column_names = column_names?;
+        
+        // 检查并添加 original_url 字段
+        if !column_names.iter().any(|col| col == "original_url") {
+            log::info!("正在添加 original_url 字段到 analyzed_news 表");
+            conn.execute("ALTER TABLE analyzed_news ADD COLUMN original_url TEXT NOT NULL DEFAULT ''", [])?;
+        }
+        
+        // 检查并添加 analyzed_at 字段
+        if !column_names.iter().any(|col| col == "analyzed_at") {
+            log::info!("正在添加 analyzed_at 字段到 analyzed_news 表");
+            conn.execute("ALTER TABLE analyzed_news ADD COLUMN analyzed_at TEXT NOT NULL DEFAULT ''", [])?;
+        }
+        
+        Ok(())
+    }
+    
     pub fn get_analyzed_news_by_filter(&self, task_id: &str, is_soft_news: Option<bool>, 
                                      industry_type: Option<String>, news_type: Option<String>) -> Result<Vec<AnalyzedNews>> {
         let conn = self.get_connection();
         
         let mut sql = String::from(
             "SELECT id, task_id, article_id, title, content, summary, is_soft_news, 
-             industry_type, news_type, confidence, keywords, created_at, updated_at
+             industry_type, news_type, confidence, keywords, original_url, analyzed_at, created_at, updated_at
              FROM analyzed_news WHERE task_id = ?1"
         );
         
@@ -777,12 +812,78 @@ impl Database {
                 news_type: row.get(8)?,
                 confidence: row.get(9)?,
                 keywords: row.get(10)?,
-                created_at: row.get(11)?,
-                updated_at: row.get(12)?,
+                original_url: row.get(11)?,
+                analyzed_at: row.get(12)?,
+                created_at: row.get(13)?,
+                updated_at: row.get(14)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
         
         Ok(news_list)
+    }
+    
+    // 获取所有分析结果（用于数据修复）
+    pub fn get_all_analyzed_news(&self) -> Result<Vec<AnalyzedNews>> {
+        let conn = self.get_connection();
+        let mut stmt = conn.prepare(
+            "SELECT id, task_id, article_id, title, content, summary, is_soft_news, 
+             industry_type, news_type, confidence, keywords, original_url, analyzed_at, created_at, updated_at
+             FROM analyzed_news ORDER BY created_at DESC"
+        )?;
+        
+        let news_list = stmt.query_map([], |row| {
+            Ok(AnalyzedNews {
+                id: row.get(0)?,
+                task_id: row.get(1)?,
+                article_id: row.get(2)?,
+                title: row.get(3)?,
+                content: row.get(4)?,
+                summary: row.get(5)?,
+                is_soft_news: row.get(6)?,
+                industry_type: row.get(7)?,
+                news_type: row.get(8)?,
+                confidence: row.get(9)?,
+                keywords: row.get(10)?,
+                original_url: row.get(11)?,
+                analyzed_at: row.get(12)?,
+                created_at: row.get(13)?,
+                updated_at: row.get(14)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+        
+        Ok(news_list)
+    }
+    
+    // 更新分析结果（用于数据修复）
+    pub fn update_analyzed_news(&self, news: &AnalyzedNews) -> Result<()> {
+        let conn = self.get_connection();
+        conn.execute(
+            "UPDATE analyzed_news SET title = ?1, content = ?2, summary = ?3, is_soft_news = ?4, 
+             industry_type = ?5, news_type = ?6, confidence = ?7, keywords = ?8, original_url = ?9, 
+             analyzed_at = ?10, updated_at = datetime('now') WHERE id = ?11",
+            params![
+                news.title,
+                news.content,
+                news.summary,
+                news.is_soft_news,
+                news.industry_type,
+                news.news_type,
+                news.confidence,
+                news.keywords,
+                news.original_url,
+                news.analyzed_at,
+                news.id,
+            ],
+        )?;
+        Ok(())
+    }
+    
+    // 删除单个分析结果
+    pub fn delete_analyzed_news(&self, news_id: &str) -> Result<()> {
+        let conn = self.get_connection();
+        conn.execute("DELETE FROM analyzed_news WHERE id = ?1", params![news_id])?;
+        Ok(())
     }
 }
