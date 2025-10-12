@@ -1,25 +1,55 @@
 <template>
   <div class="analysis-results-page">
-    <div class="results-header">
-      <h2>智能分析结果</h2>
-      <div class="results-actions">
+    <!-- 页面头部 -->
+    <div class="page-header">
+      <div class="header-content">
+        <div class="header-text">
+          <h1 class="page-title">📊 智能分析结果</h1>
+          <p class="page-subtitle">查看AI分析的新闻结果和统计数据</p>
+        </div>
+        <div class="header-stats">
+          <div class="stat-card">
+            <div class="stat-number">{{ analyzedNews.length }}</div>
+            <div class="stat-label">总结果</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-number">{{ selectedNews.length }}</div>
+            <div class="stat-label">已选中</div>
+          </div>
+        </div>
+      </div>
+      <div class="header-actions">
         <button class="btn btn-secondary" @click="refreshResults">
-          🔄 刷新结果
+          <span class="btn-icon">🔄</span>
+          刷新结果
+        </button>
+        <button class="btn btn-primary" @click="toggleSelectAll" :disabled="analyzedNews.length === 0">
+          <span class="btn-icon">{{ allSelected ? '☑️' : '⬜' }}</span>
+          {{ allSelected ? '取消全选' : '全选' }}
         </button>
         <button class="btn btn-danger" @click="deleteSelected" :disabled="selectedNews.length === 0">
-          🗑️ 删除选中 ({{ selectedNews.length }})
-        </button>
-        <button class="btn btn-secondary" @click="toggleSelectAll" :disabled="analyzedNews.length === 0">
-          {{ allSelected ? '取消全选' : '全选' }}
+          <span class="btn-icon">🗑️</span>
+          删除选中 ({{ selectedNews.length }})
         </button>
       </div>
     </div>
 
     <!-- 筛选器 -->
     <div class="filters-section">
+      <div class="filters-header">
+        <h3 class="filters-title">🔍 筛选条件</h3>
+        <div class="filters-actions">
+          <button class="btn btn-sm btn-secondary" @click="applyFilters">
+            应用筛选
+          </button>
+          <button class="btn btn-sm btn-outline" @click="clearFilters">
+            清除筛选
+          </button>
+        </div>
+      </div>
       <div class="filter-row">
         <div class="filter-group">
-          <label>置信度范围:</label>
+          <label class="filter-label">置信度范围</label>
           <div class="confidence-range">
             <input 
               type="number" 
@@ -30,7 +60,7 @@
               placeholder="最小"
               class="confidence-input"
             />
-            <span>-</span>
+            <span class="range-separator">-</span>
             <input 
               type="number" 
               v-model.number="filters.maxConfidence" 
@@ -45,9 +75,9 @@
         </div>
         
         <div class="filter-group">
-          <label>行业类型:</label>
+          <label class="filter-label">行业类型</label>
           <select v-model="filters.industryType" class="filter-select">
-            <option value="">全部</option>
+            <option value="">全部行业</option>
             <option v-for="type in uniqueIndustryTypes" :key="type" :value="type">
               {{ type }}
             </option>
@@ -55,9 +85,9 @@
         </div>
         
         <div class="filter-group">
-          <label>新闻类型:</label>
+          <label class="filter-label">新闻类型</label>
           <select v-model="filters.newsType" class="filter-select">
-            <option value="">全部</option>
+            <option value="">全部类型</option>
             <option v-for="type in uniqueNewsTypes" :key="type" :value="type">
               {{ type }}
             </option>
@@ -65,42 +95,44 @@
         </div>
         
         <div class="filter-group">
-          <label>完成时间:</label>
+          <label class="filter-label">分析日期</label>
           <input 
             type="date" 
             v-model="filters.analyzeDate" 
             class="filter-date"
           />
         </div>
-        
-        <button class="btn btn-secondary" @click="applyFilters">
-          🔍 应用筛选
-        </button>
-        <button class="btn btn-secondary" @click="clearFilters">
-          🔄 清除筛选
-        </button>
       </div>
     </div>
 
     <!-- 分析任务状态 -->
-    <div v-if="currentTask" class="task-status">
-      <div class="task-info">
-        <div class="task-title">分析任务 #{{ currentTask.id.slice(0, 8) }}...</div>
-        <div class="task-progress">
-          <div class="progress-bar">
-            <div 
-              class="progress-fill" 
-              :style="{ width: `${progressPercentage}%` }"
-            ></div>
-          </div>
+    <div v-if="currentTask" class="task-status-card">
+      <div class="task-header">
+        <div class="task-title">
+          <span class="task-icon">🚀</span>
+          分析任务进行中
+        </div>
+        <div class="task-id">#{{ currentTask.id.slice(0, 8) }}...</div>
+      </div>
+      <div class="task-progress">
+        <div class="progress-info">
           <div class="progress-text">
             {{ currentTask.processed_articles }} / {{ currentTask.total_articles }} 篇文章
-            (成功: {{ currentTask.success_count }}, 失败: {{ currentTask.failed_count }})
+          </div>
+          <div class="progress-stats">
+            <span class="success-count">✅ {{ currentTask.success_count }}</span>
+            <span class="failed-count">❌ {{ currentTask.failed_count }}</span>
           </div>
         </div>
-        <div class="task-status-badge" :class="currentTask.status">
-          {{ getStatusText(currentTask.status) }}
+        <div class="progress-bar">
+          <div 
+            class="progress-fill" 
+            :style="{ width: `${progressPercentage}%` }"
+          ></div>
         </div>
+      </div>
+      <div class="task-status-badge" :class="currentTask.status">
+        {{ getStatusText(currentTask.status) }}
       </div>
     </div>
 
@@ -110,39 +142,73 @@
         <div class="empty-icon">📊</div>
         <div class="empty-title">暂无分析结果</div>
         <div class="empty-description">
-          请先在文章页面选择文章并开始分析
+          请先在文章页面选择文章并开始分析，AI将为您提取关键信息
         </div>
+        <button class="btn btn-primary" @click="switchToArticles">
+          前往文章页面
+        </button>
       </div>
 
-      <div v-else class="results-list">
-        <div v-for="news in filteredNews" :key="news.id" class="result-item" :class="{ 'selected': selectedNews.includes(news.id) }">
-          
-          <div class="result-header">
-            <div class="result-title-row">
+      <div v-else class="results-grid">
+        <div v-for="news in filteredNews" :key="news.id" class="result-card" :class="{ 'selected': selectedNews.includes(news.id) }">
+          <div class="card-header">
+            <div class="card-checkbox">
               <input 
                 type="checkbox" 
                 :checked="selectedNews.includes(news.id)"
                 @change="toggleNewsSelection(news.id)"
                 class="news-checkbox"
               />
-              <h3 class="result-title">
+            </div>
+            <div class="card-title">
+              <h3>
                 <a :href="news.original_url" target="_blank" class="title-link">{{ news.title }}</a>
               </h3>
             </div>
-            <div class="result-meta">
-              <span class="confidence">置信度: {{ (news.confidence * 100).toFixed(1) }}%</span>
-              <span class="industry-type">{{ news.industry_type }}</span>
-              <span class="news-type">{{ news.news_type }}</span>
+            <div class="card-confidence">
+              <div class="confidence-value">{{ (news.confidence * 100).toFixed(1) }}%</div>
+              <div class="confidence-label">置信度</div>
             </div>
           </div>
           
-          <div class="result-summary">
-            <strong>摘要：</strong>{{ news.summary }}
+          <div class="card-tags">
+            <div class="tag-group">
+              <span class="tag-label">行业:</span>
+              <div class="tag-list">
+                <span v-for="tag in news.industry_type.split(',')" :key="tag" class="tag industry-tag">
+                  {{ tag.trim() }}
+                </span>
+              </div>
+            </div>
+            <div class="tag-group">
+              <span class="tag-label">类型:</span>
+              <div class="tag-list">
+                <span v-for="tag in news.news_type.split(',')" :key="tag" class="tag news-tag">
+                  {{ tag.trim() }}
+                </span>
+              </div>
+            </div>
           </div>
           
+          <div class="card-summary">
+            <div class="summary-header">
+              <span class="summary-icon">📝</span>
+              <span class="summary-title">内容摘要</span>
+            </div>
+            <p class="summary-text">{{ news.summary }}</p>
+          </div>
           
-          <div class="result-keywords" v-if="news.keywords">
-            <strong>关键词：</strong>{{ news.keywords }}
+          <div class="card-footer">
+            <div class="card-time">
+              <span class="time-icon">🕒</span>
+              {{ formatTime(news.analyzed_at) }}
+            </div>
+            <div class="card-actions">
+              <a :href="news.original_url" target="_blank" class="action-btn">
+                <span class="action-icon">🔗</span>
+                查看原文
+              </a>
+            </div>
           </div>
         </div>
       </div>
@@ -411,6 +477,34 @@ const clearFilters = () => {
   filteredNews.value = [...analyzedNews.value]
 }
 
+// 格式化时间
+const formatTime = (timeStr: string) => {
+  try {
+    const date = new Date(timeStr)
+    const now = new Date()
+    const diff = now.getTime() - date.getTime()
+    
+    if (diff < 60000) { // 小于1分钟
+      return '刚刚'
+    } else if (diff < 3600000) { // 小于1小时
+      return `${Math.floor(diff / 60000)}分钟前`
+    } else if (diff < 86400000) { // 小于1天
+      return `${Math.floor(diff / 3600000)}小时前`
+    } else {
+      return date.toLocaleDateString('zh-CN')
+    }
+  } catch {
+    return timeStr
+  }
+}
+
+// 切换到文章页面
+const switchToArticles = () => {
+  // 这里可以添加页面切换逻辑
+  console.log('切换到文章页面')
+  // 实际项目中可能需要使用路由或事件总线
+}
+
 // 监听原始数据变化，自动更新筛选结果
 watch(analyzedNews, () => {
   filteredNews.value = [...analyzedNews.value]
@@ -419,213 +513,361 @@ watch(analyzedNews, () => {
 
 <style scoped>
 .analysis-results-page {
-  background: white;
-  border-radius: 8px;
-  padding: 20px;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  background: transparent;
+  padding: 0;
+  min-height: 100vh;
+  position: relative;
+  z-index: 1;
 }
 
-.results-header {
+/* 页面头部 */
+.page-header {
+  background: white;
+  border-radius: 12px;
+  padding: 20px 24px;
+  margin-bottom: 20px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  border: 1px solid #f0f0f0;
+}
+
+.header-content {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 24px;
+}
+
+.header-text {
+  flex: 1;
+}
+
+.page-title {
+  font-size: 20px;
+  font-weight: 600;
+  color: #2c3e50;
+  margin-bottom: 4px;
+}
+
+.page-subtitle {
+  font-size: 14px;
+  color: #6c757d;
+  font-weight: 500;
+}
+
+.header-stats {
+  display: flex;
+  gap: 12px;
+}
+
+.stat-card {
+  background: #f8f9fa;
+  border-radius: 8px;
+  padding: 12px 16px;
+  text-align: center;
+  min-width: 60px;
+  border: 1px solid #e9ecef;
+}
+
+.stat-number {
+  font-size: 18px;
+  font-weight: 600;
+  color: #495057;
+  margin-bottom: 2px;
+}
+
+.stat-label {
+  font-size: 11px;
+  color: #6c757d;
+  font-weight: 500;
+}
+
+.header-actions {
+  display: flex;
+  gap: 12px;
+}
+
+/* 按钮样式 */
+.btn {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-icon {
+  font-size: 14px;
+}
+
+.btn-primary {
+  background: #667eea;
+  color: white;
+}
+
+.btn-primary:hover {
+  background: #5a6fd8;
+}
+
+.btn-secondary {
+  background: white;
+  color: #6c757d;
+  border: 1px solid #e9ecef;
+}
+
+.btn-secondary:hover {
+  background: #f8f9fa;
+  border-color: #dee2e6;
+}
+
+.btn-danger {
+  background: #dc3545;
+  color: white;
+}
+
+.btn-danger:hover {
+  background: #c82333;
+}
+
+.btn-sm {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.btn-outline {
+  background: transparent;
+  color: #6c757d;
+  border: 1px solid #e9ecef;
+}
+
+.btn-outline:hover {
+  background: #f8f9fa;
+  color: #495057;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none !important;
+}
+
+/* 筛选器样式 */
+.filters-section {
+  background: white;
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 20px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  border: 1px solid #f0f0f0;
+}
+
+.filters-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 20px;
 }
 
-.results-header h2 {
-  margin: 0;
-  color: #333;
-}
-
-.results-actions {
-  display: flex;
-  gap: 12px;
-}
-
-.btn {
-  padding: 8px 16px;
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 14px;
-  transition: all 0.3s;
-}
-
-.btn-secondary {
-  background: #ecf0f1;
+.filters-title {
+  font-size: 16px;
+  font-weight: 600;
   color: #2c3e50;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
-.btn-secondary:hover {
-  background: #bdc3c7;
-}
-
-.btn-danger {
-  background: #e74c3c;
-  color: white;
-}
-
-.btn-danger:hover {
-  background: #c0392a;
-}
-
-.btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.btn-delete {
-  background: #dc3545;
-  color: white;
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  margin-left: auto;
-}
-
-.btn-delete:hover {
-  background: #c82333;
-}
-
-/* 筛选器样式 */
-.filters-section {
-  background: #f8f9fa;
-  border: 1px solid #e9ecef;
-  border-radius: 8px;
-  padding: 16px;
-  margin-bottom: 20px;
+.filters-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .filter-row {
   display: flex;
-  align-items: center;
-  gap: 16px;
+  align-items: flex-end;
+  gap: 20px;
   flex-wrap: wrap;
 }
 
 .filter-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  min-width: 150px;
+  gap: 8px;
+  min-width: 180px;
 }
 
-.filter-group label {
-  font-size: 12px;
-  font-weight: 500;
-  color: #666;
-  margin-bottom: 2px;
+.filter-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #495057;
+  margin-bottom: 4px;
 }
 
 .confidence-range {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
 }
 
 .confidence-input {
   width: 60px;
   padding: 6px 8px;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  font-size: 12px;
+  border: 1px solid #e9ecef;
+  border-radius: 6px;
+  font-size: 13px;
   text-align: center;
+  background: white;
+  transition: all 0.2s ease;
 }
 
 .confidence-input:focus {
   outline: none;
-  border-color: #3498db;
-  box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
+  border-color: #667eea;
+  box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.1);
+}
+
+.range-separator {
+  color: #6c757d;
+  font-weight: 600;
+  margin: 0 4px;
 }
 
 .confidence-unit {
   font-size: 12px;
-  color: #666;
+  color: #6c757d;
   font-weight: 500;
 }
 
 .filter-select {
   padding: 6px 8px;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  font-size: 12px;
+  border: 1px solid #e9ecef;
+  border-radius: 6px;
+  font-size: 13px;
   background: white;
   min-width: 120px;
+  transition: all 0.2s ease;
 }
 
 .filter-select:focus {
   outline: none;
-  border-color: #3498db;
-  box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
+  border-color: #667eea;
+  box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.1);
 }
 
 .filter-date {
   padding: 6px 8px;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  font-size: 12px;
+  border: 1px solid #e9ecef;
+  border-radius: 6px;
+  font-size: 13px;
   min-width: 120px;
+  transition: all 0.2s ease;
 }
 
 .filter-date:focus {
   outline: none;
-  border-color: #3498db;
-  box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
+  border-color: #667eea;
+  box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.1);
 }
 
-/* 任务状态 */
-.task-status {
-  background: #f8f9fa;
+/* 任务状态卡片 */
+.task-status-card {
+  background: white;
   border: 1px solid #e9ecef;
-  border-radius: 8px;
-  padding: 16px;
+  border-radius: 12px;
+  padding: 20px;
   margin-bottom: 20px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
 
-.task-info {
+.task-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 .task-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #2c3e50;
+}
+
+.task-icon {
   font-size: 16px;
-  font-weight: 500;
-  color: #333;
+}
+
+.task-id {
+  font-size: 11px;
+  color: #6c757d;
+  font-family: 'Courier New', monospace;
+  background: #f8f9fa;
+  padding: 2px 6px;
+  border-radius: 4px;
 }
 
 .task-progress {
-  flex: 1;
-  margin: 0 20px;
+  margin-bottom: 16px;
+}
+
+.progress-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.progress-text {
+  font-size: 14px;
+  color: #495057;
+  font-weight: 500;
+}
+
+.progress-stats {
+  display: flex;
+  gap: 12px;
+}
+
+.success-count {
+  color: #28a745;
+  font-weight: 600;
+}
+
+.failed-count {
+  color: #dc3545;
+  font-weight: 600;
 }
 
 .progress-bar {
   width: 100%;
-  height: 8px;
+  height: 6px;
   background: #e9ecef;
-  border-radius: 4px;
+  border-radius: 3px;
   overflow: hidden;
   margin-bottom: 8px;
 }
 
 .progress-fill {
   height: 100%;
-  background: #3498db;
+  background: #667eea;
   transition: width 0.3s ease;
-}
-
-.progress-text {
-  font-size: 12px;
-  color: #666;
 }
 
 .task-status-badge {
   padding: 4px 12px;
   border-radius: 12px;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 600;
   text-align: center;
+  position: absolute;
+  top: 16px;
+  right: 20px;
 }
 
 .task-status-badge.pending {
@@ -636,7 +878,6 @@ watch(analyzedNews, () => {
 .task-status-badge.running {
   background: #17a2b8;
   color: white;
-  animation: pulse 1.5s infinite;
 }
 
 .task-status-badge.completed {
@@ -650,190 +891,375 @@ watch(analyzedNews, () => {
 }
 
 @keyframes pulse {
-  0% {
+  0%, 100% {
     opacity: 1;
   }
-  50% {
+ 50% {
     opacity: 0.7;
-  }
-  100% {
-    opacity: 1;
   }
 }
 
-/* 结果列表 */
+/* 结果内容区域 */
 .results-content {
   min-height: 400px;
+  position: relative;
+  z-index: 1;
 }
 
 .empty-state {
   text-align: center;
-  padding: 60px 20px;
-  color: #666;
+  padding: 80px 20px;
+  color: #6c757d;
+  position: relative;
+  z-index: 1;
 }
 
 .empty-icon {
-  font-size: 48px;
-  margin-bottom: 16px;
-  opacity: 0.5;
+  font-size: 64px;
+  margin-bottom: 24px;
+  opacity: 0.3;
+  filter: grayscale(100%);
 }
 
 .empty-title {
-  font-size: 18px;
-  margin-bottom: 8px;
+  font-size: 24px;
+  margin-bottom: 12px;
+  font-weight: 600;
+  color: #495057;
 }
 
 .empty-description {
-  font-size: 14px;
-  color: #999;
+  font-size: 16px;
+  color: #6c757d;
+  max-width: 400px;
+  margin: 0 auto;
+  line-height: 1.6;
+  margin-bottom: 32px;
 }
 
-.results-list {
-  display: flex;
-  flex-direction: column;
+/* 结果网格布局 */
+.results-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
   gap: 16px;
+  align-items: start;
 }
 
-.result-item {
-  border: 1px solid #e0e0e0;
-  border-radius: 8px;
+.result-card {
+  background: white;
+  border-radius: 12px;
   padding: 20px;
-  transition: all 0.3s;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  border: 1px solid #f0f0f0;
+  transition: all 0.2s ease;
 }
 
-.result-item:hover {
-  border-color: #3498db;
-  box-shadow: 0 2px 8px rgba(52, 152, 219, 0.1);
+.result-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
 }
 
-.result-item.selected {
-  border-color: #3498db;
-  background-color: #f8f9ff;
-  box-shadow: 0 2px 8px rgba(52, 152, 219, 0.15);
+.result-card.selected {
+  border: 2px solid #667eea;
+  background: rgba(102, 126, 234, 0.05);
 }
 
-.result-title-row {
+/* 卡片头部 */
+.card-header {
   display: flex;
+  justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 8px;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.card-checkbox {
+  display: flex;
+  align-items: center;
+  padding: 8px;
 }
 
 .news-checkbox {
-  margin-top: 2px;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   cursor: pointer;
-  accent-color: #3498db;
+  accent-color: #667eea;
 }
 
-.news-checkbox:checked {
-  accent-color: #3498db;
+.card-title {
+  flex: 1;
+  margin-right: 16px;
 }
 
-.result-header {
-  margin-bottom: 12px;
-}
-
-.result-title {
-  font-size: 18px;
+.card-title h3 {
+  font-size: 16px;
   font-weight: 600;
-  color: #333;
-  margin-bottom: 8px;
+  color: #2c3e50;
+  margin: 0;
+  line-height: 1.4;
 }
 
 .title-link {
-  color: #3498db;
+  color: #667eea;
   text-decoration: none;
-  transition: color 0.3s;
+  transition: color 0.3s ease;
+  word-break: break-word;
 }
 
 .title-link:hover {
-  color: #2980b9;
+  color: #5a6fd8;
   text-decoration: underline;
 }
 
-.result-meta {
+.card-confidence {
+  text-align: center;
+  min-width: 80px;
+}
+
+.confidence-value {
+  font-size: 16px;
+  font-weight: 600;
+  color: #667eea;
+  margin-bottom: 2px;
+}
+
+.confidence-label {
+  font-size: 12px;
+  color: #6c757d;
+  font-weight: 500;
+}
+
+/* 标签组 */
+.card-tags {
+  margin-bottom: 16px;
+}
+
+.tag-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tag-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #495057;
+  margin-bottom: 4px;
+}
+
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag {
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.industry-tag {
+  background: #e3f2fd;
+  color: #1976d2;
+}
+
+.news-tag {
+  background: #f3e5f5;
+  color: #7b1fa2;
+}
+
+.tag:hover {
+  background: #e8eaf6;
+}
+
+/* 摘要 */
+.card-summary {
+  background: #f8f9fa;
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 16px;
+}
+
+.summary-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.summary-icon {
+  font-size: 16px;
+}
+
+.summary-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #495057;
+}
+
+.summary-text {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #495057;
+  margin: 0;
+}
+
+/* 卡片底部 */
+.card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 16px;
+  border-top: 1px solid #e9ecef;
+}
+
+.card-time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #6c757d;
+}
+
+.time-icon {
+  font-size: 14px;
+}
+
+.card-actions {
   display: flex;
   gap: 12px;
-  flex-wrap: wrap;
 }
 
-.confidence {
-  background: #d4edda;
-  color: #155724;
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.industry-type {
-  background: #d1ecf1;
-  color: #0c5460;
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.news-type {
-  background: #f8d7da;
-  color: #795548;
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.soft-news {
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.soft-news.is-soft {
-  background: #fff3cd;
-  color: #856404;
-}
-
-.soft-news:not(.is-soft) {
-  background: #d4edda;
-  color: #155724;
-}
-
-.result-summary {
-  margin-bottom: 12px;
-  padding: 12px;
-  background: #f8f9fa;
+.action-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
   border-radius: 6px;
+  background: #667eea;
+  color: white;
+  text-decoration: none;
+  font-size: 11px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.action-btn:hover {
+  background: #5a6fd8;
+}
+
+.action-icon {
   font-size: 14px;
-  line-height: 1.5;
-  color: #555;
 }
 
-.result-content {
-  margin-bottom: 12px;
+/* 响应式设计 */
+@media (max-width: 768px) {
+  .page-header {
+    flex-direction: column;
+    gap: 20px;
+    align-items: stretch;
+  }
+  
+  .header-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  
+  .filter-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+  }
+  
+  .results-grid {
+    grid-template-columns: 1fr;
+  }
+  
+  .card-header {
+    flex-direction: column;
+    gap: 12px;
+  }
+  
+  .card-title {
+    margin-right: 0;
+  }
+  
+  .card-confidence {
+    min-width: 60px;
+  }
 }
 
-.content-text {
-  padding: 12px;
-  background: #f8f9fa;
-  border-radius: 6px;
-  font-size: 14px;
-  line-height: 1.5;
-  color: #555;
-  max-height: 200px;
-  overflow-y: auto;
+@media (max-width: 480px) {
+  .page-header {
+    padding: 20px;
+  }
+  
+  .results-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  
+  .card {
+    padding: 20px;
+  }
+  
+  .card-header {
+    flex-direction: column;
+    gap: 12px;
+  }
+  
+  .card-title h3 {
+    font-size: 16px;
+  }
+  
+  .card-confidence {
+    min-width: 50px;
+  }
 }
 
-.result-keywords {
-  font-size: 14px;
-  color: #666;
+/* 动画效果 */
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.result-keywords strong {
-  color: #333;
+.result-card {
+  animation: fadeInUp 0.6s ease-out;
+}
+
+.result-card:nth-child(even) {
+  animation-delay: 0.1s;
+}
+
+.result-card:nth-child(odd) {
+  animation-delay: 0.2s;
+}
+
+/* 滚动条样式 */
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.05);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(135deg, #667eea, #764ba2);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(135deg, #5a6fd8, #6a4190);
 }
 </style>

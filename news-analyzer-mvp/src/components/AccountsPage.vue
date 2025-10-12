@@ -345,9 +345,11 @@ const unbanAccount = async (accountId: string) => {
 <style scoped>
 .accounts-page {
   background: white;
-  border-radius: 8px;
+  border-radius: 12px;
   padding: 20px;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  border: 1px solid #f0f0f0;
+  min-height: calc(100vh - 140px);
 }
 
 .accounts-header {
@@ -355,44 +357,72 @@ const unbanAccount = async (accountId: string) => {
   justify-content: space-between;
   align-items: center;
   margin-bottom: 20px;
+  background: #f8f9fa;
+  padding: 16px 20px;
+  border-radius: 8px;
+  border: 1px solid #e9ecef;
 }
 
 .accounts-count {
+  font-size: 14px;
+  font-weight: 600;
+  color: #2c3e50;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.accounts-count::before {
+  content: '👥';
   font-size: 16px;
-  font-weight: 500;
-  color: #666;
 }
 
 .status-message {
-  font-size: 14px;
+  font-size: 12px;
   color: #28a745;
   background: #d4edda;
   padding: 8px 12px;
-  border-radius: 4px;
+  border-radius: 6px;
   border: 1px solid #c3e6cb;
+  font-weight: 500;
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .btn {
-  padding: 8px 16px;
+  padding: 6px 12px;
   border: none;
   border-radius: 6px;
   cursor: pointer;
-  font-size: 14px;
-  transition: all 0.3s;
+  font-size: 11px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .btn-primary {
-  background: #3498db;
+  background: #667eea;
   color: white;
 }
 
 .btn-primary:hover {
-  background: #2980b9;
+  background: #5a6fd8;
 }
 
 .btn-small {
-  padding: 6px 12px;
-  font-size: 12px;
+  padding: 4px 8px;
+  font-size: 10px;
 }
 
 .btn-danger {
@@ -408,7 +438,7 @@ const unbanAccount = async (accountId: string) => {
   background: white;
   border-radius: 8px;
   overflow: hidden;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  border: 1px solid #e9ecef;
 }
 
 .accounts-table table {
@@ -421,13 +451,19 @@ const unbanAccount = async (accountId: string) => {
   padding: 12px 16px;
   text-align: left;
   font-weight: 600;
-  color: #333;
-  border-bottom: 1px solid #e0e0e0;
+  color: #2c3e50;
+  border-bottom: 1px solid #e9ecef;
+  font-size: 12px;
 }
 
 .accounts-table td {
   padding: 12px 16px;
   border-bottom: 1px solid #f0f0f0;
+  vertical-align: middle;
+}
+
+.accounts-table tr {
+  transition: all 0.2s ease;
 }
 
 .accounts-table tr:hover {
@@ -435,62 +471,83 @@ const unbanAccount = async (accountId: string) => {
 }
 
 .account-id {
-  font-family: monospace;
-  font-size: 14px;
-  color: #666;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, monospace;
+  font-size: 11px;
+  color: #6c757d;
+  background: #f8f9fa;
+  padding: 2px 6px;
+  border-radius: 4px;
+  display: inline-block;
 }
 
 .account-name {
-  font-weight: 500;
+  font-weight: 600;
+  color: #2c3e50;
+  font-size: 13px;
 }
 
 .status-chip {
   display: inline-block;
-  padding: 4px 12px;
-  border-radius: 16px;
-  font-size: 12px;
-  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 12px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  margin-right: 4px;
 }
 
 .status-enabled {
-  background: #d4edda;
-  color: #155724;
+  background: #28a745;
+  color: white;
 }
 
 .status-disabled {
-  background: #fff3cd;
-  color: #856404;
+  background: #ffc107;
+  color: #212529;
 }
 
 .status-invalid {
-  background: #f8d7da;
-  color: #721c24;
+  background: #dc3545;
+  color: white;
 }
 
 .status-banned {
-  background: #ff6b6b;
+  background: #6f42c1;
   color: white;
   margin-left: 4px;
 }
 
 .update-time {
-  color: #666;
-  font-size: 14px;
+  color: #6c757d;
+  font-size: 11px;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, monospace;
 }
 
 .actions {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .status-dropdown {
   padding: 4px 8px;
-  border: 1px solid #e0e0e0;
+  border: 1px solid #e9ecef;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 11px;
   background: white;
   cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.status-dropdown:hover {
+  border-color: #667eea;
+}
+
+.status-dropdown:focus {
+  outline: none;
+  border-color: #667eea;
+  box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.1);
 }
 
 /* 登录对话框 */
@@ -500,7 +557,7 @@ const unbanAccount = async (accountId: string) => {
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(0,0,0,0.5);
+  background: rgba(0, 0, 0, 0.5);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -510,30 +567,46 @@ const unbanAccount = async (accountId: string) => {
 .modal {
   background: white;
   border-radius: 12px;
-  width: 400px;
-  max-width: 90%;
-  box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+  width: 90%;
+  max-width: 400px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+  overflow: hidden;
 }
 
 .modal-header {
-  padding: 20px;
-  border-bottom: 1px solid #e0e0e0;
+  padding: 20px 24px;
+  border-bottom: 1px solid #e9ecef;
+  background: #f8f9fa;
   display: flex;
   justify-content: space-between;
   align-items: center;
 }
 
 .modal-title {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
+  color: #2c3e50;
+  margin: 0;
 }
 
 .modal-close {
   background: none;
   border: none;
-  font-size: 24px;
+  font-size: 20px;
   cursor: pointer;
-  color: #666;
+  color: #6c757d;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  transition: all 0.2s ease;
+}
+
+.modal-close:hover {
+  background: #f8f9fa;
+  color: #dc3545;
 }
 
 .modal-body {
@@ -541,27 +614,140 @@ const unbanAccount = async (accountId: string) => {
   text-align: center;
 }
 
-.qr-code img {
-  width: 200px;
-  height: 200px;
-  margin-bottom: 16px;
-  border: 1px solid #e0e0e0;
+.qr-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.qr-image-container {
+  position: relative;
+  width: 180px;
+  height: 180px;
+  margin: 0 auto 16px;
   border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  background: white;
+  border: 1px solid #e9ecef;
+}
+
+.qr-code img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.image-loading,
+.image-error {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: white;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.image-loading {
+  color: #667eea;
+}
+
+.image-error {
+  color: #dc3545;
 }
 
 .login-status {
   font-size: 14px;
-  color: #666;
+  color: #495057;
   margin-bottom: 8px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 .countdown {
   font-size: 12px;
-  color: #999;
+  color: #6c757d;
+  font-weight: 500;
+  padding: 6px 12px;
+  background: #fff3cd;
+  border-radius: 12px;
+  display: inline-block;
+  border: 1px solid #ffeaa7;
 }
 
 .loading {
-  padding: 40px;
-  color: #666;
+  padding: 40px 20px;
+  color: #6c757d;
+  font-size: 14px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.loading::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  border: 2px solid #e9ecef;
+  border-top: 2px solid #667eea;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* 响应式设计 */
+@media (max-width: 768px) {
+  .accounts-page {
+    padding: 16px;
+    border-radius: 12px;
+  }
+  
+  .accounts-header {
+    flex-direction: column;
+    gap: 16px;
+    align-items: stretch;
+  }
+  
+  .accounts-table {
+    overflow-x: auto;
+  }
+  
+  .accounts-table th,
+  .accounts-table td {
+    padding: 12px 16px;
+    font-size: 13px;
+  }
+  
+  .actions {
+    flex-direction: column;
+    gap: 6px;
+    align-items: stretch;
+  }
+  
+  .modal {
+    width: 95%;
+    margin: 20px;
+  }
+  
+  .modal-header,
+  .modal-body {
+    padding: 20px;
+  }
+  
+  .qr-image-container {
+    width: 180px;
+    height: 180px;
+  }
 }
 </style>

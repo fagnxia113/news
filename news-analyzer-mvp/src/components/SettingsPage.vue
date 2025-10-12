@@ -566,70 +566,80 @@ onMounted(() => {
 
 <style scoped>
 .settings-page {
+  background: white;
+  border-radius: 12px;
   padding: 24px;
-  max-width: 1200px;
-  margin: 0 auto;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  border: 1px solid #f0f0f0;
+  min-height: calc(100vh - 140px);
 }
 
 .page-header {
-  margin-bottom: 32px;
+  margin-bottom: 24px;
   text-align: center;
+  background: #f8f9fa;
+  padding: 24px;
+  border-radius: 12px;
+  border: 1px solid #e9ecef;
 }
 
 .page-header h1 {
-  font-size: 28px;
+  font-size: 20px;
   font-weight: 600;
-  color: #1f2937;
+  color: #2c3e50;
   margin-bottom: 8px;
 }
 
 .page-header p {
-  color: #6b7280;
-  font-size: 16px;
+  color: #6c757d;
+  font-size: 14px;
+  font-weight: 500;
 }
 
 /* 标签页样式 */
 .tabs-container {
-  margin-bottom: 24px;
+  margin-bottom: 0;
+  background: white;
+  border-radius: 12px 12px 0 0;
+  overflow: hidden;
+  border: 1px solid #e9ecef;
+  border-bottom: none;
 }
 
 .tabs {
   display: flex;
-  border-bottom: 2px solid #e5e7eb;
   background: white;
-  border-radius: 8px 8px 0 0;
   overflow: hidden;
 }
 
 .tab-button {
   flex: 1;
-  padding: 16px 24px;
+  padding: 12px 16px;
   border: none;
-  background: #f9fafb;
-  color: #6b7280;
-  font-size: 14px;
-  font-weight: 500;
+  background: #f8f9fa;
+  color: #6c757d;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s;
-  border-bottom: 3px solid transparent;
+  transition: all 0.2s ease;
 }
 
 .tab-button:hover {
-  background: #f3f4f6;
-  color: #374151;
+  background: #e9ecef;
+  color: #495057;
 }
 
 .tab-button.active {
-  background: white;
-  color: #3b82f6;
-  border-bottom-color: #3b82f6;
+  background: #667eea;
+  color: white;
 }
 
 /* 标签页内容 */
 .tab-content {
   background: white;
   border-radius: 0 0 12px 12px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  border: 1px solid #e9ecef;
+  border-top: none;
 }
 
 .tab-panel {
@@ -642,13 +652,13 @@ onMounted(() => {
   align-items: center;
   margin-bottom: 24px;
   padding-bottom: 16px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e9ecef;
 }
 
 .panel-header h2 {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
-  color: #1f2937;
+  color: #2c3e50;
   margin: 0;
 }
 
@@ -663,20 +673,21 @@ onMounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 16px 20px;
-  border: 1px solid #e5e7eb;
+  padding: 16px;
+  background: white;
+  border: 1px solid #e9ecef;
   border-radius: 8px;
-  transition: all 0.2s;
+  transition: all 0.2s ease;
 }
 
 .config-item:hover {
-  border-color: #d1d5db;
-  background: #f9fafb;
+  border-color: #667eea;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
 .config-item.disabled {
   opacity: 0.6;
-  background: #f9fafb;
+  background: #f8f9fa;
 }
 
 .config-info {
@@ -684,9 +695,9 @@ onMounted(() => {
 }
 
 .config-name {
-  font-size: 16px;
-  font-weight: 500;
-  color: #1f2937;
+  font-size: 14px;
+  font-weight: 600;
+  color: #2c3e50;
   margin-bottom: 4px;
   display: flex;
   align-items: center;
@@ -694,30 +705,33 @@ onMounted(() => {
 }
 
 .config-details {
-  font-size: 14px;
-  color: #6b7280;
+  font-size: 12px;
+  color: #6c757d;
+  line-height: 1.4;
 }
 
 .status-badge {
   padding: 2px 8px;
   border-radius: 12px;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
 }
 
 .status-badge.enabled {
-  background: #dcfce7;
-  color: #166534;
+  background: #28a745;
+  color: white;
 }
 
 .status-badge.disabled {
-  background: #fef2f2;
-  color: #dc2626;
+  background: #dc3545;
+  color: white;
 }
 
 .config-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* 按钮样式 */
@@ -725,10 +739,10 @@ onMounted(() => {
   padding: 8px 16px;
   border: none;
   border-radius: 6px;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.2s ease;
   text-decoration: none;
   display: inline-flex;
   align-items: center;
@@ -737,53 +751,53 @@ onMounted(() => {
 
 .btn-sm {
   padding: 6px 12px;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .btn-primary {
-  background: #3b82f6;
+  background: #667eea;
   color: white;
 }
 
 .btn-primary:hover {
-  background: #2563eb;
+  background: #5a6fd8;
 }
 
 .btn-secondary {
-  background: #f3f4f6;
-  color: #374151;
-  border: 1px solid #d1d5db;
+  background: #f8f9fa;
+  color: #495057;
+  border: 1px solid #dee2e6;
 }
 
 .btn-secondary:hover {
-  background: #e5e7eb;
+  background: #e9ecef;
 }
 
 .btn-success {
-  background: #10b981;
+  background: #28a745;
   color: white;
 }
 
 .btn-success:hover {
-  background: #059669;
+  background: #218838;
 }
 
 .btn-warning {
-  background: #f59e0b;
-  color: white;
+  background: #ffc107;
+  color: #212529;
 }
 
 .btn-warning:hover {
-  background: #d97706;
+  background: #e0a800;
 }
 
 .btn-danger {
-  background: #ef4444;
+  background: #dc3545;
   color: white;
 }
 
 .btn-danger:hover {
-  background: #dc2626;
+  background: #c82333;
 }
 
 /* 模态框样式 */
@@ -807,7 +821,7 @@ onMounted(() => {
   max-width: 500px;
   max-height: 90vh;
   overflow-y: auto;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
 }
 
 .modal-header {
@@ -815,34 +829,36 @@ onMounted(() => {
   justify-content: space-between;
   align-items: center;
   padding: 20px 24px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e9ecef;
+  background: #f8f9fa;
 }
 
 .modal-header h3 {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
-  color: #1f2937;
+  color: #2c3e50;
   margin: 0;
 }
 
 .modal-close {
   background: none;
   border: none;
-  font-size: 24px;
-  color: #6b7280;
+  font-size: 20px;
+  color: #6c757d;
   cursor: pointer;
   padding: 0;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: 6px;
+  transition: all 0.2s ease;
 }
 
 .modal-close:hover {
-  background: #f3f4f6;
-  color: #374151;
+  background: #f8f9fa;
+  color: #dc3545;
 }
 
 .modal-body {
@@ -851,10 +867,11 @@ onMounted(() => {
 
 .modal-footer {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   justify-content: flex-end;
   padding: 20px 24px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid #e9ecef;
+  background: #f8f9fa;
 }
 
 /* 表单样式 */
@@ -868,9 +885,9 @@ onMounted(() => {
 
 .form-group label {
   display: block;
-  font-size: 14px;
-  font-weight: 500;
-  color: #374151;
+  font-size: 13px;
+  font-weight: 600;
+  color: #495057;
   margin-bottom: 6px;
 }
 
@@ -878,32 +895,103 @@ onMounted(() => {
 .form-group select,
 .form-group textarea {
   width: 100%;
-  padding: 10px 12px;
-  border: 1px solid #d1d5db;
+  padding: 8px 12px;
+  border: 1px solid #e9ecef;
   border-radius: 6px;
-  font-size: 14px;
-  transition: border-color 0.2s;
+  font-size: 13px;
+  transition: all 0.2s ease;
+  background: white;
 }
 
 .form-group input:focus,
 .form-group select:focus,
 .form-group textarea:focus {
   outline: none;
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  border-color: #667eea;
+  box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.1);
 }
 
 .form-group textarea {
   resize: vertical;
   min-height: 80px;
+  font-family: inherit;
 }
 
 .form-group input[type="checkbox"] {
   width: auto;
-  margin-right: 8px;
+  margin-right: 6px;
+  accent-color: #667eea;
 }
 
 .form-group input[type="range"] {
   padding: 0;
+  height: 4px;
+  background: #e9ecef;
+  border-radius: 2px;
+  outline: none;
+}
+
+.form-group input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  background: #667eea;
+  border: 2px solid white;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+
+/* 响应式设计 */
+@media (max-width: 768px) {
+  .settings-page {
+    padding: 20px;
+    border-radius: 12px;
+  }
+  
+  .page-header {
+    padding: 24px;
+    margin-bottom: 24px;
+  }
+  
+  .page-header h1 {
+    font-size: 24px;
+  }
+  
+  .tab-button {
+    padding: 16px 12px;
+    font-size: 14px;
+  }
+  
+  .tab-panel {
+    padding: 20px;
+  }
+  
+  .panel-header {
+    flex-direction: column;
+    gap: 16px;
+    align-items: stretch;
+  }
+  
+  .config-item {
+    flex-direction: column;
+    gap: 16px;
+    align-items: stretch;
+  }
+  
+  .config-actions {
+    justify-content: center;
+  }
+  
+  .modal {
+    width: 95%;
+    margin: 20px;
+  }
+  
+  .modal-header,
+  .modal-body,
+  .modal-footer {
+    padding: 20px;
+  }
 }
 </style>
