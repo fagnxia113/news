@@ -1,0 +1,1013 @@
+<template>
+  <div class="feeds-layout">
+    <!-- 左侧：订阅源列表 -->
+    <div class="feeds-sidebar">
+      <div class="feeds-sidebar-header">
+        <h3>订阅源</h3>
+        <div class="feeds-actions">
+          <button class="btn btn-primary btn-small" @click="showAddFeedModal">+ 添加</button>
+          <button class="btn btn-secondary btn-small" @click="debugDatabase" title="调试数据库">🔍</button>
+        </div>
+      </div>
+      
+      <div class="feeds-sidebar-content">
+        <div class="feed-list">
+          <!-- 全部文章汇总 -->
+          <div 
+            class="feed-item" 
+            :class="{ active: selectedFeedId === 'all' }"
+            @click="selectFeed('all')"
+          >
+            <div class="feed-avatar">📚</div>
+            <div class="feed-info">
+              <h4>全部文章</h4>
+              <div class="feed-meta">
+                <span>{{ totalArticles }}篇文章</span> • 
+                <span>实时更新</span>
+              </div>
+            </div>
+          </div>
+          
+          <!-- 各个订阅源 -->
+          <div 
+            v-for="feed in feeds" 
+            :key="feed.id"
+            class="feed-item"
+            :class="{ active: selectedFeedId === feed.id }"
+            @click="selectFeed(feed.id)"
+          >
+            <div class="feed-avatar">
+              <img v-if="feed.mp_cover" :src="feed.mp_cover" :alt="feed.mp_name" />
+              <span v-else>📰</span>
+            </div>
+            <div class="feed-info">
+              <h4>{{ feed.mp_name }}</h4>
+              <div class="feed-meta">
+                <span>0篇文章</span> • 
+                <span>{{ formatLastUpdated(feed.updated_at) }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右侧：文章列表 -->
+    <div class="articles-panel">
+      <div class="articles-header">
+        <h3>{{ currentFeedName }}</h3>
+        <div class="articles-actions">
+          <div class="date-filter">
+            <select v-model="dateFilter" @change="filterByDate">
+              <option value="all">全部时间</option>
+              <option value="today">今天</option>
+              <option value="yesterday">昨天</option>
+              <option value="week">最近7天</option>
+              <option value="month">最近30天</option>
+            </select>
+          </div>
+          <button 
+            class="btn btn-secondary btn-small" 
+            @click="refreshCurrentFeed"
+            :title="selectedFeedId === 'all' ? '刷新所有订阅源' : '刷新当前订阅源'"
+          >
+            🔄 {{ selectedFeedId === 'all' ? '刷新全部' : '刷新' }}
+          </button>
+        </div>
+      </div>
+      
+      <div class="articles-content">
+        <div v-if="loading" class="articles-empty">
+          <div class="empty-icon">⏳</div>
+          <div class="empty-title">加载中...</div>
+        </div>
+        
+        <div v-else-if="articles.length === 0" class="articles-empty">
+          <div class="empty-icon">📄</div>
+          <div class="empty-title">暂无文章</div>
+          <div class="empty-description">该订阅源还没有文章</div>
+        </div>
+        
+        <table v-else class="articles-table">
+          <thead>
+            <tr>
+              <th width="40">
+                <input 
+                  type="checkbox" 
+                  @change="toggleSelectAll"
+                  :checked="allSelected"
+                >
+              </th>
+              <th>标题</th>
+              <th width="180">发布时间</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr 
+              v-for="article in filteredArticles" 
+              :key="article.id"
+              :class="{ selected: selectedArticles.has(article.id) }"
+            >
+              <td>
+                <input 
+                  type="checkbox" 
+                  :checked="selectedArticles.has(article.id)"
+                  @change="toggleArticleSelection(article.id)"
+                >
+              </td>
+              <td class="article-title-cell">
+                <a 
+                  href="javascript:void(0)" 
+                  class="article-title-link"
+                  @click="openArticle(article)"
+                >
+                  {{ article.title }}
+                </a>
+              </td>
+              <td class="article-time-cell">{{ formatTime(article.publish_time) }}</td>
+            </tr>
+          </tbody>
+        </table>
+        
+        <div v-if="hasMore" class="load-more-container">
+          <button class="btn-load-more" @click="loadMoreArticles" :disabled="loadingMore">
+            {{ loadingMore ? '加载中...' : '加载更多' }}
+          </button>
+        </div>
+      </div>
+      
+      <!-- 分析控制栏 -->
+      <div class="articles-analysis-controls">
+        <div class="selected-info">
+          <span>已选择 {{ selectedArticles.size }} 篇文章</span>
+          <button 
+            v-if="selectedArticles.size > 0" 
+            class="btn btn-secondary btn-small" 
+            @click="clearSelection"
+            style="margin-left: 12px;"
+          >
+            清空选择
+          </button>
+        </div>
+        <button 
+          class="btn btn-primary" 
+          :disabled="selectedArticles.size === 0"
+          @click="startAnalysis"
+        >
+          🚀 开始分析
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 添加订阅源对话框 -->
+  <div v-if="showAddModal" class="modal-overlay" @click="showAddModal = false">
+    <div class="modal" @click.stop>
+      <div class="modal-header">
+        <div class="modal-title">添加公众号源</div>
+        <button class="modal-close" @click="showAddModal = false">×</button>
+      </div>
+      <div class="modal-body">
+        <div style="margin-bottom: 16px;">
+          <label style="display: block; margin-bottom: 8px; font-weight: 500;">分享链接</label>
+          <textarea 
+            v-model="wxsLink"
+            placeholder="输入公众号文章分享链接，一行一条，如：&#10;https://mp.weixin.qq.com/s/xxxxxx&#10;https://mp.weixin.qq.com/s/xxxxxx"
+            style="width: 100%; height: 120px; padding: 8px; border: 1px solid #e0e0e0; border-radius: 6px; resize: vertical; font-family: monospace; font-size: 13px;"
+          ></textarea>
+        </div>
+        <div style="font-size: 12px; color: #666; margin-bottom: 16px;">
+          💡 提示：从公众号文章页面复制链接，粘贴即可自动识别公众号信息
+        </div>
+      </div>
+      <div class="modal-footer" style="padding: 16px 20px; border-top: 1px solid #e0e0e0; display: flex; justify-content: flex-end; gap: 8px;">
+        <button class="btn btn-secondary" @click="showAddModal = false">取消</button>
+        <button class="btn btn-primary" @click="confirmAddFeed" :disabled="!wxsLink.trim()">
+          确定
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import { open } from '@tauri-apps/plugin-shell'
+import type { WeChatFeed, WeChatArticle, WeChatAccount, AllSettings } from '../types'
+
+const feeds = ref<WeChatFeed[]>([])
+const articles = ref<WeChatArticle[]>([])
+const selectedFeedId = ref('all')
+const selectedArticles = ref<Set<string>>(new Set())
+const loading = ref(false)
+const loadingMore = ref(false)
+const showAddModal = ref(false)
+const wxsLink = ref('')
+const dateFilter = ref('all')
+
+const currentFeedName = computed(() => {
+  if (selectedFeedId.value === 'all') {
+    return '全部文章'
+  }
+  const feed = feeds.value.find(f => f.id === selectedFeedId.value)
+  return feed?.mp_name || '未知订阅源'
+})
+
+const totalArticles = computed(() => {
+  return 0 // 暂时固定为0，因为WeChatFeed类型中没有article_count字段
+})
+
+const filteredArticles = computed(() => {
+  if (dateFilter.value === 'all') {
+    return articles.value
+  }
+  
+  const now = new Date()
+  let startDate: Date
+  
+  switch (dateFilter.value) {
+    case 'today':
+      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
+      break
+    case 'yesterday':
+      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0)
+      break
+    case 'week':
+      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7, 0, 0, 0)
+      break
+    case 'month':
+      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30, 0, 0, 0)
+      break
+    default:
+      return articles.value
+  }
+  
+  return articles.value.filter(article => {
+    const articleDate = new Date(article.publish_time * 1000)
+    return articleDate >= startDate
+  })
+})
+
+const allSelected = computed(() => {
+  return filteredArticles.value.length > 0 && 
+         filteredArticles.value.every(article => selectedArticles.value.has(article.id))
+})
+
+const hasMore = ref(false)
+
+onMounted(() => {
+  loadFeeds()
+})
+
+const loadFeeds = async () => {
+  try {
+    feeds.value = await invoke<WeChatFeed[]>('get_all_feeds')
+  } catch (error) {
+    console.error('加载订阅源失败:', error)
+  }
+}
+
+const selectFeed = async (feedId: string) => {
+  selectedFeedId.value = feedId
+  selectedArticles.value.clear()
+  
+  if (feedId === 'all') {
+    await loadAllArticles()
+  } else {
+    await loadFeedArticles(feedId)
+  }
+}
+
+const loadAllArticles = async () => {
+  loading.value = true
+  try {
+    articles.value = await invoke<WeChatArticle[]>('get_all_articles')
+  } catch (error) {
+    console.error('加载文章失败:', error)
+  } finally {
+    loading.value = false
+  }
+}
+
+const loadFeedArticles = async (feedId: string) => {
+  loading.value = true
+  try {
+    articles.value = await invoke<WeChatArticle[]>('get_feed_articles', { feedId: feedId })
+  } catch (error) {
+    console.error('加载文章失败:', error)
+    articles.value = [] // 确保出错时清空文章列表
+  } finally {
+    loading.value = false
+  }
+}
+
+const refreshCurrentFeed = async () => {
+  if (selectedFeedId.value === 'all') {
+    // 刷新所有订阅源
+    await refreshAllFeeds()
+  } else {
+    // 刷新单个订阅源
+    await refreshSingleFeed(selectedFeedId.value)
+  }
+}
+
+const refreshAllFeeds = async () => {
+  if (feeds.value.length === 0) {
+    alert('暂无订阅源可刷新')
+    return
+  }
+  
+  try {
+    console.log('开始批量刷新所有订阅源，共', feeds.value.length, '个')
+    
+    // 使用新的批量刷新命令
+    const result = await invoke<string>('refresh_all_feeds')
+    console.log('批量刷新结果:', result)
+    
+    // 重新加载订阅源列表（更新同步时间）
+    await loadFeeds()
+    
+    // 重新加载文章列表
+    await loadAllArticles()
+    
+    // 显示结果
+    alert(result)
+    
+    // 使用浏览器通知
+    if ('Notification' in window) {
+      new Notification('批量刷新完成', {
+        body: result,
+        icon: '/favicon.ico'
+      })
+    }
+  } catch (error) {
+    console.error('批量刷新失败:', error)
+    const errorMessage = error instanceof Error ? error.message : String(error)
+    alert(`批量刷新失败: ${errorMessage}`)
+  }
+}
+
+const refreshSingleFeed = async (feedId: string) => {
+  try {
+    console.log('开始刷新订阅源:', feedId)
+    const newCount = await invoke<number>('refresh_feed', { feedId: feedId })
+    console.log(`刷新完成，新增 ${newCount} 篇文章`)
+    
+    // 重新加载订阅源列表（更新同步时间）
+    await loadFeeds()
+    
+    // 重新加载当前订阅源的文章列表
+    await loadFeedArticles(feedId)
+    
+    // 显示成功消息
+    const statusMessage = `刷新完成，新增 ${newCount} 篇文章`
+    console.log(statusMessage)
+    
+    // 使用浏览器通知
+    if (newCount > 0 && 'Notification' in window) {
+      new Notification('刷新成功', {
+        body: statusMessage,
+        icon: '/favicon.ico'
+      })
+    }
+  } catch (error) {
+    console.error('刷新失败:', error)
+    const errorMessage = error instanceof Error ? error.message : String(error)
+    alert(`刷新失败: ${errorMessage}`)
+  }
+}
+
+const toggleSelectAll = () => {
+  if (allSelected.value) {
+    // 取消全选
+    filteredArticles.value.forEach(article => {
+      selectedArticles.value.delete(article.id)
+    })
+  } else {
+    // 全选
+    filteredArticles.value.forEach(article => {
+      selectedArticles.value.add(article.id)
+    })
+  }
+}
+
+const toggleArticleSelection = (articleId: string) => {
+  if (selectedArticles.value.has(articleId)) {
+    selectedArticles.value.delete(articleId)
+  } else {
+    selectedArticles.value.add(articleId)
+  }
+}
+
+const clearSelection = () => {
+  selectedArticles.value.clear()
+}
+
+const startAnalysis = async () => {
+  const articleIds = Array.from(selectedArticles.value)
+  if (articleIds.length === 0) {
+    alert('请先选择要分析的文章')
+    return
+  }
+
+  try {
+    // 获取行业类型和新闻类型
+    const settings: AllSettings = await invoke('load_all_settings')
+    const industryTypes = settings.industry_types.map((type: any) => type.id)
+    const newsTypes = settings.news_types.map((type: any) => type.id)
+
+    if (industryTypes.length === 0 || newsTypes.length === 0) {
+      alert('请先在设置中配置行业类型和新闻类型')
+      return
+    }
+
+    // 构建分析请求
+    const analysisRequest = {
+      article_ids: articleIds,
+      industry_type_ids: industryTypes,
+      news_type_ids: newsTypes
+    }
+
+    console.log('开始分析文章:', analysisRequest)
+
+    // 调用分析命令
+    const taskId: string = await invoke('start_analysis', { request: analysisRequest })
+    
+    alert(`分析任务已启动，任务ID: ${taskId.slice(0, 8)}...`)
+    
+    // 清空选择
+    selectedArticles.value.clear()
+    
+    // 可选：自动跳转到分析结果页面
+    // 这里可以添加跳转逻辑或通知用户查看结果
+    
+  } catch (error) {
+    console.error('启动分析失败:', error)
+    alert(`启动分析失败: ${error}`)
+  }
+}
+
+const showAddFeedModal = () => {
+  showAddModal.value = true
+  wxsLink.value = ''
+}
+
+const confirmAddFeed = async () => {
+  if (!wxsLink.value.trim()) {
+    return
+  }
+  
+  try {
+    console.log('开始添加订阅源...')
+    
+    // 获取第一个可用账号
+    const accounts = await invoke<WeChatAccount[]>('get_all_accounts')
+    console.log('获取到账号列表:', accounts.length)
+    
+    const availableAccount = accounts.find((acc: WeChatAccount) => acc.status === 1)
+    
+    if (!availableAccount) {
+      alert('请先添加并启用一个微信账号')
+      return
+    }
+    
+    console.log('使用账号:', availableAccount.name)
+    
+    // 解析链接，每行一个
+    const links = wxsLink.value.trim().split('\n').filter(link => link.trim())
+    console.log('要处理的链接数量:', links.length)
+    
+    let successCount = 0
+    let failCount = 0
+    
+    for (const link of links) {
+      try {
+        console.log('处理链接:', link.trim())
+        const feedName = await invoke('add_feed_from_url', {
+          url: link.trim(),
+          accountId: availableAccount.id
+        })
+        console.log('添加订阅源成功:', feedName)
+        successCount++
+        
+        // 添加延迟避免快速连续调用
+        await new Promise(resolve => setTimeout(resolve, 200))
+      } catch (error) {
+        console.error('添加订阅源失败:', link, error)
+        failCount++
+      }
+    }
+    
+    showAddModal.value = false
+    wxsLink.value = ''
+    await loadFeeds()
+    
+    // 显示结果
+    if (successCount > 0) {
+      alert(`成功添加 ${successCount} 个订阅源${failCount > 0 ? `，${failCount} 个失败` : ''}`)
+    } else {
+      alert('添加订阅源失败，请检查链接是否正确')
+    }
+  } catch (error) {
+    console.error('添加订阅源失败:', error)
+    alert(`添加订阅源失败: ${error}`)
+  }
+}
+
+const filterByDate = () => {
+  // 日期筛选逻辑已在 computed 中实现
+}
+
+const loadMoreArticles = () => {
+  // 实现加载更多文章的逻辑
+  console.log('加载更多文章')
+}
+
+const formatLastUpdated = (lastUpdated: string | null) => {
+  if (!lastUpdated) {
+    return '从未更新'
+  }
+  
+  const date = new Date(lastUpdated)
+  const now = new Date()
+  const diff = now.getTime() - date.getTime()
+  
+  const hours = Math.floor(diff / (1000 * 60 * 60))
+  const days = Math.floor(hours / 24)
+  
+  if (days > 0) {
+    return `${days}天前更新`
+  } else if (hours > 0) {
+    return `${hours}小时前更新`
+  } else {
+    return '刚刚更新'
+  }
+}
+
+const formatTime = (timestamp: number) => {
+  return new Date(timestamp * 1000).toLocaleString('zh-CN')
+}
+
+const openArticle = async (article: WeChatArticle) => {
+  console.log('=== 订阅源页面点击文章 ===')
+  console.log('文章对象:', article)
+  console.log('文章ID:', article.id)
+  console.log('文章标题:', article.title)
+  console.log('文章URL:', article.url)
+  
+  // 优先使用文章中的URL，如果没有则构造
+  let url = article.url
+  if (!url || url.trim() === '') {
+    url = `https://mp.weixin.qq.com/s/${article.id}`
+    console.log('URL为空，构造URL:', url)
+  } else {
+    console.log('使用原始URL:', url)
+  }
+  
+  // 方法1：使用 Tauri 的 shell API 打开链接（推荐）
+  try {
+    await open(url)
+    console.log('使用 Tauri shell API 成功打开链接')
+    return
+  } catch (error) {
+    console.error('Tauri shell API 失败:', error)
+  }
+  
+  // 方法2：尝试直接使用 window.open（备用）
+  try {
+    const newWindow = window.open(url, '_blank', 'noopener,noreferrer')
+    console.log('window.open 结果:', newWindow)
+    if (newWindow) {
+      console.log('链接成功打开')
+      return
+    }
+  } catch (error) {
+    console.error('window.open 失败:', error)
+  }
+  
+  // 方法3：创建临时链接并模拟点击（备用）
+  try {
+    const link = document.createElement('a')
+    link.href = url
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    link.style.display = 'none'
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    console.log('使用临时链接方法打开')
+    return
+  } catch (error) {
+    console.error('临时链接方法失败:', error)
+  }
+  
+  // 方法4：最后备用方案 - 复制到剪贴板
+  console.log('所有方法都失败，复制到剪贴板')
+  try {
+    await navigator.clipboard.writeText(url)
+    console.log('链接已复制到剪贴板')
+    alert('链接已复制到剪贴板: ' + url)
+  } catch (err) {
+    console.error('复制到剪贴板也失败:', err)
+    alert('无法打开链接，请手动复制: ' + url)
+  }
+}
+
+const debugDatabase = async () => {
+  try {
+    const info = await invoke<string>('debug_database_info')
+    console.log('数据库调试信息:', info)
+    alert(info)
+  } catch (error) {
+    console.error('获取数据库信息失败:', error)
+    alert(`获取数据库信息失败: ${error}`)
+  }
+}
+</script>
+
+<style scoped>
+.feeds-layout {
+  display: flex;
+  height: calc(100vh - 140px);
+  background: #f8f9fa;
+}
+
+/* 左侧订阅源列表 */
+.feeds-sidebar {
+  width: 256px;
+  background: white;
+  border-right: 1px solid #e0e0e0;
+  display: flex;
+  flex-direction: column;
+}
+
+.feeds-sidebar-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid #e0e0e0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.feeds-sidebar-header h3 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+  color: #333;
+}
+
+.feeds-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.feeds-sidebar-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.feed-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.feed-item {
+  display: flex;
+  align-items: center;
+  padding: 12px 16px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  border: 1px solid transparent;
+  position: relative;
+}
+
+.feed-item:hover {
+  background: #f8f9fa;
+}
+
+.feed-item.active {
+  background: rgba(59, 130, 246, 0.08);
+  border-color: transparent;
+  color: #3b82f6;
+}
+
+.feed-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: #3b82f6;
+}
+
+.feed-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #f0f0f0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  color: #666;
+  margin-right: 12px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.feed-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.feed-item.active .feed-avatar {
+  background: #3b82f6;
+  color: white;
+}
+
+.feed-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.feed-info h4 {
+  font-size: 14px;
+  font-weight: 500;
+  margin: 0 0 2px 0;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.feed-meta {
+  font-size: 12px;
+  color: #999;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.feed-item.active .feed-meta {
+  color: #3b82f6;
+}
+
+/* 右侧文章面板 */
+.articles-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: white;
+}
+
+.articles-header {
+  padding: 16px 24px;
+  border-bottom: 1px solid #e0e0e0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: white;
+}
+
+.articles-header h3 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0;
+  color: #333;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+}
+
+.articles-actions {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+
+.date-filter select {
+  padding: 6px 12px;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  font-size: 14px;
+  background: white;
+  cursor: pointer;
+}
+
+.articles-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.articles-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: white;
+}
+
+.articles-table th {
+  background: #f8f9fa;
+  padding: 12px 16px;
+  text-align: left;
+  font-weight: 600;
+  color: #333;
+  border-bottom: 1px solid #e0e0e0;
+  font-size: 14px;
+}
+
+.articles-table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid #f0f0f0;
+  vertical-align: top;
+}
+
+.articles-table tr:hover {
+  background: #f8f9fa;
+}
+
+.articles-table tr.selected {
+  background: rgba(59, 130, 246, 0.05);
+}
+
+.articles-table tr.selected td {
+  border-bottom-color: rgba(59, 130, 246, 0.1);
+}
+
+.article-title-cell {
+  width: 100%;
+}
+
+.article-title-link {
+  color: #333;
+  text-decoration: none;
+  font-size: 14px;
+  line-height: 1.4;
+  display: block;
+}
+
+.article-title-link:hover {
+  color: #3b82f6;
+}
+
+.article-title-link:visited {
+  color: #999;
+}
+
+.article-time-cell {
+  width: 180px;
+  font-size: 13px;
+  color: #666;
+  white-space: nowrap;
+}
+
+.load-more-container {
+  display: flex;
+  justify-content: center;
+  padding: 16px;
+}
+
+.btn-load-more {
+  padding: 8px 16px;
+  background: #f8f9fa;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  color: #333;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+
+.btn-load-more:hover {
+  background: #e9ecef;
+}
+
+.btn-load-more:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.articles-empty {
+  text-align: center;
+  padding: 60px 20px;
+  color: #666;
+}
+
+.empty-icon {
+  font-size: 48px;
+  margin-bottom: 16px;
+  opacity: 0.5;
+}
+
+.empty-title {
+  font-size: 16px;
+  margin-bottom: 8px;
+}
+
+.empty-description {
+  font-size: 14px;
+  color: #999;
+}
+
+.articles-analysis-controls {
+  padding: 16px 24px;
+  border-top: 1px solid #e0e0e0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: white;
+}
+
+.selected-info {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  color: #666;
+}
+
+.btn {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.3s;
+}
+
+.btn-primary {
+  background: #3498db;
+  color: white;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #2980b9;
+}
+
+.btn-primary:disabled {
+  background: #bdc3c7;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background: #ecf0f1;
+  color: #2c3e50;
+}
+
+.btn-secondary:hover {
+  background: #bdc3c7;
+}
+
+.btn-small {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+/* 模态框 */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0,0,0,0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.modal {
+  background: white;
+  border-radius: 12px;
+  width: 400px;
+  max-width: 90%;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+}
+
+.modal-header {
+  padding: 20px;
+  border-bottom: 1px solid #e0e0e0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.modal-title {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.modal-close {
+  background: none;
+  border: none;
+  font-size: 24px;
+  cursor: pointer;
+  color: #666;
+}
+
+.modal-body {
+  padding: 24px;
+}
+</style>

@@ -1,0 +1,341 @@
+use crate::database::models::WeChatFeed;
+use crate::state::AppState;
+use tauri::State;
+use chrono::Utc;
+
+#[tauri::command]
+pub async fn add_feed_from_url(
+    url: String,
+    account_id: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    log::info!("开始添加订阅源: url={}, account_id={}", url, account_id);
+    
+    // 获取账号信息
+    let accounts = state.db.get_all_accounts().map_err(|e| {
+        log::error!("获取账号列表失败: {}", e);
+        e.to_string()
+    })?;
+    
+    let account = accounts.into_iter()
+        .find(|acc| acc.id == account_id)
+        .ok_or_else(|| {
+            log::error!("账号不存在: {}", account_id);
+            "账号不存在".to_string()
+        })?;
+    
+    log::info!("使用账号: {}", account.name);
+    
+    // 获取公众号信息
+    let client = state.weread_client.lock().await;
+    let mp_info = client.get_mp_info(&url, &account.vid, &account.token)
+        .await
+        .map_err(|e| {
+            log::error!("获取公众号信息失败: {}", e);
+            e.to_string()
+        })?;
+    
+    log::info!("获取到公众号信息: {} ({})", mp_info.name, mp_info.id);
+    
+    // 保存到数据库
+    let feed = WeChatFeed {
+        id: mp_info.id.clone(),
+        mp_name: mp_info.name.clone(),
+        mp_intro: mp_info.intro,
+        mp_cover: mp_info.cover,
+        status: 1,
+        sync_time: 0,
+        update_time: mp_info.update_time as i64,
+        has_history: 1,
+        created_at: Utc::now().to_rfc3339(),
+        updated_at: Utc::now().to_rfc3339(),
+    };
+    
+    // 添加延迟以避免数据库操作过于频繁
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    
+    state.db.insert_feed(&feed)
+        .map_err(|e| {
+            log::error!("保存订阅源到数据库失败: {}", e);
+            e.to_string()
+        })?;
+    
+    log::info!("订阅源添加成功: {}", feed.mp_name);
+    Ok(feed.mp_name) // 返回简单的字符串而不是整个结构
+}
+
+#[tauri::command]
+pub async fn get_all_feeds(state: State<'_, AppState>) -> Result<Vec<WeChatFeed>, String> {
+    state.db.get_all_feeds()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn delete_feed(
+    feed_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.db.delete_feed(&feed_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn refresh_feed(
+    feed_id: String,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    log::info!("开始刷新订阅源: {}", feed_id);
+    
+    // 获取订阅源信息
+    let feeds = state.db.get_all_feeds().map_err(|e| {
+        log::error!("获取订阅源列表失败: {}", e);
+        e.to_string()
+    })?;
+    
+    let feed = feeds.into_iter()
+        .find(|f| f.id == feed_id)
+        .ok_or_else(|| {
+            log::error!("订阅源不存在: {}", feed_id);
+            "订阅源不存在".to_string()
+        })?;
+    
+    log::info!("刷新订阅源: {}", feed.mp_name);
+    
+    // 清理过期的黑名单记录
+    if let Err(e) = state.db.cleanup_expired_blacklist() {
+        log::warn!("清理过期黑名单失败: {}", e);
+    }
+    
+    // 获取可用账号（自动排除被封禁的账号）
+    let available_accounts = state.db.get_available_accounts().map_err(|e| {
+        log::error!("获取可用账号列表失败: {}", e);
+        e.to_string()
+    })?;
+    
+    if available_accounts.is_empty() {
+        return Err("所有账号都不可用，请稍后再试或添加新账号".to_string());
+    }
+    
+    // 随机选择一个可用账号
+    let account = available_accounts[fastrand::usize(..) % available_accounts.len()].clone();
+    
+    log::info!("使用账号: {}", account.name);
+    
+    log::info!("使用账号: {}", account.name);
+    
+    // 获取文章列表（分页）
+    let mut page = 1;
+    let mut total_saved = 0;
+    let mut has_history = true;
+    
+    while has_history && page <= 10 { // 最多获取10页，避免无限循环
+        log::info!("获取第{}页文章", page);
+        
+        let client = state.weread_client.lock().await;
+        match client.get_mp_articles(&feed.id, &account.vid, &account.token, page).await {
+            Ok(articles) => {
+                log::info!("第{}页获取到{}篇文章", page, articles.len());
+                
+                if articles.is_empty() {
+                    has_history = false;
+                    log::info!("没有更多历史文章");
+                    break;
+                }
+                
+                // 保存文章到数据库
+                let mut saved_count = 0;
+                for article in &articles {
+                    let db_article = crate::database::models::WeChatArticle {
+                        id: article.id.clone(),
+                        mp_id: feed.id.clone(),
+                        title: article.title.clone(),
+                        url: article.url.clone(),
+                        pic_url: Some(article.pic_url.clone().unwrap_or_default()), // 处理可选字段
+                        publish_time: article.publish_time as i64,
+                        created_at: Utc::now().to_rfc3339(),
+                        updated_at: Utc::now().to_rfc3339(),
+                    };
+                    
+                    if state.db.insert_article(&db_article).is_ok() {
+                        saved_count += 1;
+                    }
+                }
+                
+                total_saved += saved_count;
+                log::info!("第{}页保存了{}篇文章", page, saved_count);
+                
+                // 如果文章数量少于默认数量，认为没有更多历史文章
+                if articles.len() < 20 { // wewe-rss的默认数量
+                    has_history = false;
+                    log::info!("文章数量少于默认值，认为没有更多历史文章");
+                }
+                
+                page += 1;
+                
+                // 添加延迟避免请求过于频繁
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            Err(e) => {
+                log::error!("获取第{}页文章失败: {}", page, e);
+                
+                // 检查是否是账号被封禁的错误
+                let error_str = e.to_string();
+                if error_str.contains("500") || error_str.contains("Internal Server Error") {
+                    log::warn!("检测到账号可能被封禁，将账号加入黑名单: {}", account.name);
+                    
+                    // 将账号加入黑名单24小时
+                    if let Err(blacklist_err) = state.db.add_to_blacklist(&account.id, "API返回500错误，疑似账号被封禁", 24) {
+                        log::error!("将账号加入黑名单失败: {}", blacklist_err);
+                    } else {
+                        log::info!("账号 {} 已被加入黑名单24小时", account.name);
+                    }
+                }
+                
+                if page == 1 {
+                    return Err(e.to_string());
+                }
+                // 第一页失败则返回错误，后续页失败则继续
+                break;
+            }
+        }
+    }
+    
+    // 更新订阅源的同步时间和历史状态
+    let sync_time = Utc::now().timestamp();
+    let has_history_flag = if has_history { 1 } else { 0 };
+    
+    state.db.update_feed_sync_time(&feed.id, sync_time, has_history_flag)
+        .map_err(|e| {
+            log::error!("更新订阅源状态失败: {}", e);
+            e.to_string()
+        })?;
+    
+    log::info!("订阅源刷新完成: {}, 总计保存{}篇文章", feed.mp_name, total_saved);
+    
+    Ok(total_saved)
+}
+
+#[tauri::command]
+pub async fn refresh_all_feeds(state: State<'_, AppState>) -> Result<String, String> {
+    log::info!("开始批量刷新所有订阅源");
+    
+    // 获取所有订阅源
+    let feeds = state.db.get_all_feeds().map_err(|e| {
+        log::error!("获取订阅源列表失败: {}", e);
+        e.to_string()
+    })?;
+    
+    if feeds.is_empty() {
+        return Ok("没有订阅源需要刷新".to_string());
+    }
+    
+    // 清理过期的黑名单记录
+    if let Err(e) = state.db.cleanup_expired_blacklist() {
+        log::warn!("清理过期黑名单失败: {}", e);
+    }
+    
+    // 获取可用账号
+    let available_accounts = state.db.get_available_accounts().map_err(|e| {
+        log::error!("获取可用账号列表失败: {}", e);
+        e.to_string()
+    })?;
+    
+    if available_accounts.is_empty() {
+        return Err("所有账号都不可用，请稍后再试或添加新账号".to_string());
+    }
+    
+    let mut success_count = 0;
+    let mut failed_count = 0;
+    let mut total_articles = 0;
+    let mut failed_feeds = Vec::new();
+    
+    for feed in &feeds {
+        log::info!("刷新订阅源: {} ({})", feed.mp_name, feed.id);
+        
+        match refresh_feed(feed.id.clone(), state.clone()).await {
+            Ok(article_count) => {
+                success_count += 1;
+                total_articles += article_count;
+                log::info!("订阅源 {} 刷新成功，获取{}篇文章", feed.mp_name, article_count);
+            }
+            Err(e) => {
+                failed_count += 1;
+                failed_feeds.push(format!("{}: {}", feed.mp_name, e));
+                log::error!("订阅源 {} 刷新失败: {}", feed.mp_name, e);
+            }
+        }
+        
+        // 添加延迟避免请求过于频繁
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+    }
+    
+    let result = format!(
+        "批量刷新完成：成功 {} 个，失败 {} 个，总计获取 {} 篇文章\n失败的订阅源：\n{}",
+        success_count,
+        failed_count,
+        total_articles,
+        failed_feeds.join("\n")
+    );
+    
+    log::info!("批量刷新完成: {}", result);
+    
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn debug_database_info(state: State<'_, AppState>) -> Result<String, String> {
+    let mut info = String::new();
+    
+    // 检查账号数量
+    match state.db.get_all_accounts() {
+        Ok(accounts) => {
+            info.push_str(&format!("账号数量: {}\n", accounts.len()));
+            for account in &accounts {
+                info.push_str(&format!("  - {} (状态: {}, vid: {})\n", 
+                    account.name, account.status, account.vid));
+            }
+        }
+        Err(e) => {
+            info.push_str(&format!("获取账号失败: {}\n", e));
+        }
+    }
+    
+    // 检查订阅源数量
+    match state.db.get_all_feeds() {
+        Ok(feeds) => {
+            info.push_str(&format!("订阅源数量: {}\n", feeds.len()));
+            for feed in &feeds {
+                info.push_str(&format!("  - {} (状态: {}, 更新时间: {})\n", 
+                    feed.mp_name, feed.status, feed.updated_at));
+            }
+        }
+        Err(e) => {
+            info.push_str(&format!("获取订阅源失败: {}\n", e));
+        }
+    }
+    
+    // 检查黑名单
+    match state.db.cleanup_expired_blacklist() {
+        Ok(cleaned) => {
+            info.push_str(&format!("清理过期黑名单记录: {}\n", cleaned));
+        }
+        Err(e) => {
+            info.push_str(&format!("清理黑名单失败: {}\n", e));
+        }
+    }
+    
+    // 检查可用账号
+    match state.db.get_available_accounts() {
+        Ok(available) => {
+            info.push_str(&format!("可用账号数量: {}\n", available.len()));
+            for account in &available {
+                info.push_str(&format!("  - {}\n", account.name));
+            }
+        }
+        Err(e) => {
+            info.push_str(&format!("获取可用账号失败: {}\n", e));
+        }
+    }
+    
+    Ok(info)
+}

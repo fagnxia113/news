@@ -1,0 +1,9 @@
+{
+  "identifier": "main",
+  "description": "Main application capabilities",
+  "windows": ["main"],
+  "permissions": [
+    "shell:allow-open",
+    "shell:default"
+  ]
+}

@@ -1,0 +1,497 @@
+<template>
+  <div class="analysis-results-page">
+    <div class="results-header">
+      <h2>智能分析结果</h2>
+      <div class="results-actions">
+        <button class="btn btn-secondary" @click="refreshResults">
+          🔄 刷新结果
+        </button>
+        <button class="btn btn-danger" @click="clearResults" :disabled="!currentTask">
+          🗑️ 清空结果
+        </button>
+      </div>
+    </div>
+
+    <!-- 分析任务状态 -->
+    <div v-if="currentTask" class="task-status">
+      <div class="task-info">
+        <div class="task-title">分析任务 #{{ currentTask.id.slice(0, 8) }}...</div>
+        <div class="task-progress">
+          <div class="progress-bar">
+            <div 
+              class="progress-fill" 
+              :style="{ width: `${progressPercentage}%` }"
+            ></div>
+          </div>
+          <div class="progress-text">
+            {{ currentTask.processed_articles }} / {{ currentTask.total_articles }} 篇文章
+            (成功: {{ currentTask.success_count }}, 失败: {{ currentTask.failed_count }})
+          </div>
+        </div>
+        <div class="task-status-badge" :class="currentTask.status">
+          {{ getStatusText(currentTask.status) }}
+        </div>
+      </div>
+    </div>
+
+    <!-- 分析结果列表 -->
+    <div class="results-content">
+      <div v-if="analyzedNews.length === 0" class="empty-state">
+        <div class="empty-icon">📊</div>
+        <div class="empty-title">暂无分析结果</div>
+        <div class="empty-description">
+          请先在文章页面选择文章并开始分析
+        </div>
+      </div>
+
+      <div v-else class="results-list">
+        <div v-for="news in analyzedNews" :key="news.id" class="result-item">
+          <!-- 调试信息 -->
+          <div style="background: #f0f0f0; padding: 8px; margin-bottom: 8px; font-size: 12px; border-radius: 4px;">
+            DEBUG: ID={{ news.id }}, TaskID={{ news.task_id }}, ArticleID={{ news.article_id }}
+          </div>
+          
+          <div class="result-header">
+            <h3 class="result-title">{{ news.title }}</h3>
+            <div class="result-meta">
+              <span class="confidence">置信度: {{ (news.confidence * 100).toFixed(1) }}%</span>
+              <span class="industry-type">{{ news.industry_type }}</span>
+              <span class="news-type">{{ news.news_type }}</span>
+              <span class="soft-news" :class="{ 'is-soft': news.is_soft_news }">
+                {{ news.is_soft_news ? '软文' : '硬新闻' }}
+              </span>
+            </div>
+          </div>
+          
+          <div class="result-summary">
+            <strong>摘要：</strong>{{ news.summary }}
+          </div>
+          
+          <div class="result-content">
+            <details>
+              <summary>查看原文内容</summary>
+              <div class="content-text">{{ news.content }}</div>
+            </details>
+          </div>
+          
+          <div class="result-keywords" v-if="news.keywords">
+            <strong>关键词：</strong>{{ news.keywords }}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import type { AnalysisTask, AnalyzedNews } from '../types'
+
+const currentTask = ref<AnalysisTask | null>(null)
+const analyzedNews = ref<AnalyzedNews[]>([])
+
+const progressPercentage = computed(() => {
+  if (!currentTask.value) return 0
+  return (currentTask.value.processed_articles / currentTask.value.total_articles) * 100
+})
+
+// 实时进度更新
+let progressUpdateInterval: number | null = null
+
+const startProgressUpdate = () => {
+  stopProgressUpdate() // 先停止之前的定时器
+  progressUpdateInterval = setInterval(async () => {
+    if (currentTask.value && currentTask.value.status === 'running') {
+      try {
+        const task = await invoke<AnalysisTask>('get_analysis_task', { taskId: currentTask.value.id })
+        currentTask.value = task
+        // 如果任务完成，停止更新并加载结果
+        if (task.status === 'completed' || task.status === 'failed') {
+          stopProgressUpdate()
+          await loadResults()
+        }
+      } catch (error) {
+        console.error('更新任务状态失败:', error)
+        // 如果任务不存在，停止更新
+        if ((error as string).toString().includes('分析任务不存在')) {
+          stopProgressUpdate()
+        }
+      }
+    }
+  }, 3000) // 每3秒更新一次
+}
+
+const stopProgressUpdate = () => {
+  if (progressUpdateInterval) {
+    clearInterval(progressUpdateInterval)
+    progressUpdateInterval = null
+  }
+}
+
+// 监听当前任务变化
+watch(currentTask, (newTask) => {
+  if (newTask && newTask.status === 'running') {
+    startProgressUpdate()
+  } else {
+    stopProgressUpdate()
+  }
+})
+
+onMounted(() => {
+  loadLatestTask()
+  loadResults()
+})
+
+onUnmounted(() => {
+  stopProgressUpdate()
+})
+
+const loadLatestTask = async () => {
+  try {
+    // 获取所有分析任务，取最新的一个
+    const tasks = await invoke<AnalysisTask[]>('get_analysis_tasks')
+    const latestTask = tasks.length > 0 ? tasks[0] : null
+    currentTask.value = latestTask
+    if (latestTask) {
+      // 如果任务还在运行中，定期更新状态
+      if (latestTask.status === 'running') {
+        setTimeout(loadLatestTask, 2000)
+      }
+    }
+  } catch (error) {
+    console.error('获取分析任务失败:', error)
+  }
+}
+
+const loadResults = async () => {
+  if (!currentTask.value) {
+    analyzedNews.value = []
+    return
+  }
+
+  try {
+    const results = await invoke<AnalyzedNews[]>('get_analyzed_news', {
+      taskId: currentTask.value.id,
+      limit: 100
+    })
+    analyzedNews.value = results
+  } catch (error) {
+    console.error('获取分析结果失败:', error)
+  }
+}
+
+const refreshResults = () => {
+  loadLatestTask()
+  loadResults()
+}
+
+const clearResults = async () => {
+  if (!currentTask.value) return
+
+  try {
+    await invoke('clear_all_analyzed_news')
+    analyzedNews.value = []
+    alert('分析结果已清空')
+  } catch (error) {
+    console.error('清空分析结果失败:', error)
+    alert('清空失败: ' + error)
+  }
+}
+
+const getStatusText = (status: string) => {
+  const statusMap: Record<string, string> = {
+    pending: '等待中',
+    running: '分析中',
+    completed: '已完成',
+    failed: '失败'
+  }
+  return statusMap[status] || status
+}
+</script>
+
+<style scoped>
+.analysis-results-page {
+  background: white;
+  border-radius: 8px;
+  padding: 20px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+}
+
+.results-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.results-header h2 {
+  margin: 0;
+  color: #333;
+}
+
+.results-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.btn {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.3s;
+}
+
+.btn-secondary {
+  background: #ecf0f1;
+  color: #2c3e50;
+}
+
+.btn-secondary:hover {
+  background: #bdc3c7;
+}
+
+.btn-danger {
+  background: #e74c3c;
+  color: white;
+}
+
+.btn-danger:hover {
+  background: #c0392a;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* 任务状态 */
+.task-status {
+  background: #f8f9fa;
+  border: 1px solid #e9ecef;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+
+.task-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.task-title {
+  font-size: 16px;
+  font-weight: 500;
+  color: #333;
+}
+
+.task-progress {
+  flex: 1;
+  margin: 0 20px;
+}
+
+.progress-bar {
+  width: 100%;
+  height: 8px;
+  background: #e9ecef;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.progress-fill {
+  height: 100%;
+  background: #3498db;
+  transition: width 0.3s ease;
+}
+
+.progress-text {
+  font-size: 12px;
+  color: #666;
+}
+
+.task-status-badge {
+  padding: 4px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.task-status-badge.pending {
+  background: #ffc107;
+  color: #856404;
+}
+
+.task-status-badge.running {
+  background: #17a2b8;
+  color: white;
+  animation: pulse 1.5s infinite;
+}
+
+.task-status-badge.completed {
+  background: #28a745;
+  color: white;
+}
+
+.task-status-badge.failed {
+  background: #dc3545;
+  color: white;
+}
+
+@keyframes pulse {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/* 结果列表 */
+.results-content {
+  min-height: 400px;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 60px 20px;
+  color: #666;
+}
+
+.empty-icon {
+  font-size: 48px;
+  margin-bottom: 16px;
+  opacity: 0.5;
+}
+
+.empty-title {
+  font-size: 18px;
+  margin-bottom: 8px;
+}
+
+.empty-description {
+  font-size: 14px;
+  color: #999;
+}
+
+.results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.result-item {
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 20px;
+  transition: all 0.3s;
+}
+
+.result-item:hover {
+  border-color: #3498db;
+  box-shadow: 0 2px 8px rgba(52, 152, 219, 0.1);
+}
+
+.result-header {
+  margin-bottom: 12px;
+}
+
+.result-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #333;
+  margin-bottom: 8px;
+}
+
+.result-meta {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.confidence {
+  background: #d4edda;
+  color: #155724;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.industry-type {
+  background: #d1ecf1;
+  color: #0c5460;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.news-type {
+  background: #f8d7da;
+  color: #795548;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.soft-news {
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.soft-news.is-soft {
+  background: #fff3cd;
+  color: #856404;
+}
+
+.soft-news:not(.is-soft) {
+  background: #d4edda;
+  color: #155724;
+}
+
+.result-summary {
+  margin-bottom: 12px;
+  padding: 12px;
+  background: #f8f9fa;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #555;
+}
+
+.result-content {
+  margin-bottom: 12px;
+}
+
+.content-text {
+  padding: 12px;
+  background: #f8f9fa;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #555;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.result-keywords {
+  font-size: 14px;
+  color: #666;
+}
+
+.result-keywords strong {
+  color: #333;
+}
+</style>
