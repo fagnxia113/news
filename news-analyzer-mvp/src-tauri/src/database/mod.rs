@@ -74,6 +74,9 @@ impl Database {
         // 检查并创建设置相关的表
         Self::migrate_settings_tables(conn)?;
         
+        // 检查并创建提示词模板表
+        Self::migrate_prompt_templates_table(conn)?;
+        
         // 初始化默认数据
         Self::init_default_data(conn)?;
         
@@ -233,6 +236,98 @@ impl Database {
         
         // 提交事务
         tx.commit()?;
+        
+        Ok(())
+    }
+    
+    /// 检查并创建提示词模板表
+    fn migrate_prompt_templates_table(conn: &mut Connection) -> Result<()> {
+        // 检查 prompt_templates 表是否存在
+        let prompt_templates_exists = {
+            let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='prompt_templates'")?;
+            let results: Vec<String> = stmt.query_map([], |row| {
+                Ok(row.get::<_, String>(0)?)
+            })?.collect::<Result<Vec<_>, _>>()?;
+            !results.is_empty()
+        };
+        
+        if !prompt_templates_exists {
+            log::info!("创建 prompt_templates 表");
+            conn.execute(
+                "CREATE TABLE prompt_templates (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    template TEXT NOT NULL,
+                    is_default BOOLEAN NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )",
+                [],
+            )?;
+            
+            // 创建索引
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_prompt_templates_name ON prompt_templates(name)", [])?;
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_prompt_templates_is_default ON prompt_templates(is_default)", [])?;
+        } else {
+            // 检查表结构是否正确
+            let columns = {
+                let mut stmt = conn.prepare("PRAGMA table_info(prompt_templates)")?;
+                let rows = stmt.query_map([], |row| {
+                    Ok(row.get::<_, String>(1)?)
+                })?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+            
+            // 如果缺少 template 字段，需要重建表
+            if !columns.contains(&"template".to_string()) {
+                log::info!("检测到旧版本 prompt_templates 表，重建表结构");
+                
+                // 开始事务
+                let tx = conn.transaction()?;
+                
+                // 备份数据
+                let backup_data = if columns.contains(&"id".to_string()) && columns.contains(&"name".to_string()) {
+                    let mut stmt = tx.prepare("SELECT id, name FROM prompt_templates")?;
+                    let results: Vec<(String, String)> = stmt.query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?.collect::<Result<Vec<_>, _>>()?;
+                    results
+                } else {
+                    Vec::new()
+                };
+                
+                // 删除旧表
+                tx.execute("DROP TABLE prompt_templates", [])?;
+                
+                // 创建新表
+                tx.execute(
+                    "CREATE TABLE prompt_templates (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL UNIQUE,
+                        template TEXT NOT NULL,
+                        is_default BOOLEAN NOT NULL DEFAULT 0,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )",
+                    [],
+                )?;
+                
+                // 创建索引
+                tx.execute("CREATE INDEX idx_prompt_templates_name ON prompt_templates(name)", [])?;
+                tx.execute("CREATE INDEX idx_prompt_templates_is_default ON prompt_templates(is_default)", [])?;
+                
+                // 恢复数据（如果有）
+                for (id, name) in backup_data {
+                    tx.execute(
+                        "INSERT INTO prompt_templates (id, name, template, is_default, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, datetime('now'), datetime('now'))",
+                        params![id, name, "", 0],
+                    )?;
+                }
+                
+                // 提交事务
+                tx.commit()?;
+            }
+        }
         
         Ok(())
     }

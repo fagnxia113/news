@@ -62,8 +62,6 @@ fn main() {
             commands::get_all_accounts,
             commands::update_account_status,
             commands::delete_account,
-            commands::unban_account,
-            commands::clear_all_blacklist,
             
             // 订阅源管理
             commands::add_feed_from_url,
@@ -84,15 +82,12 @@ fn main() {
             commands::toggle_llm_config,
             commands::test_llm_connection,
             
-            // 行业类型管理
-            commands::add_industry_type,
-            commands::update_industry_type,
-            commands::delete_industry_type,
-            
-            // 新闻类型管理
-            commands::add_news_type,
-            commands::update_news_type,
-            commands::delete_news_type,
+            // 提示词模板管理
+            commands::add_prompt_template,
+            commands::update_prompt_template,
+            commands::delete_prompt_template,
+            commands::get_default_prompt_template,
+            commands::create_default_prompt_templates,
             
             // 智能分析
             commands::start_analysis,

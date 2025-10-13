@@ -5,32 +5,25 @@
       <p>配置新闻分析系统的各项参数</p>
     </div>
 
-    <!-- 标签页导航 -->
-    <div class="tabs-container">
-      <div class="tabs">
-        <button 
-          class="tab-button"
-          :class="{ active: activeTab === 'llm' }"
-          @click="activeTab = 'llm'"
-        >
-          🤖 LLM设置
-        </button>
-        <button 
-          class="tab-button"
-          :class="{ active: activeTab === 'industry' }"
-          @click="activeTab = 'industry'"
-        >
-          🏭 行业类型
-        </button>
-        <button 
-          class="tab-button"
-          :class="{ active: activeTab === 'news' }"
-          @click="activeTab = 'news'"
-        >
-          📰 新闻类型
-        </button>
+      <!-- 标签页导航 -->
+      <div class="tabs-container">
+        <div class="tabs">
+          <button 
+            class="tab-button"
+            :class="{ active: activeTab === 'llm' }"
+            @click="activeTab = 'llm'"
+          >
+            🤖 LLM设置
+          </button>
+          <button 
+            class="tab-button"
+            :class="{ active: activeTab === 'prompt' }"
+            @click="activeTab = 'prompt'"
+          >
+            📝 提示词模板
+          </button>
+        </div>
       </div>
-    </div>
 
     <!-- 标签页内容 -->
     <div class="tab-content">
@@ -129,121 +122,118 @@
         </div>
       </div>
 
-      <!-- 行业类型标签页 -->
-      <div v-if="activeTab === 'industry'" class="tab-panel">
+      <!-- 提示词模板标签页 -->
+      <div v-if="activeTab === 'prompt'" class="tab-panel">
         <div class="panel-header">
-          <h2>行业类型管理</h2>
-          <button class="btn btn-primary" @click="showAddIndustryType">
-            ➕ 添加类型
-          </button>
+          <h2>提示词模板管理</h2>
+          <div class="header-actions">
+            <button class="btn btn-secondary" @click="createDefaultTemplates">
+              📋 创建默认模板
+            </button>
+            <button class="btn btn-primary" @click="showAddPromptTemplate">
+              ➕ 添加模板
+            </button>
+          </div>
         </div>
 
-        <!-- 行业类型列表 -->
+        <!-- 提示词模板列表 -->
         <div class="config-list">
           <div 
-            v-for="type in industryTypes" 
-            :key="type.id"
-            class="config-item"
+            v-for="template in promptTemplates" 
+            :key="template.id"
+            class="config-item prompt-item"
+            :class="{ default: template.is_default }"
           >
             <div class="config-info">
               <div class="config-name">
-                {{ type.icon }} {{ type.name }}
+                {{ template.name }}
+                <span v-if="template.is_default" class="status-badge default">默认</span>
               </div>
-              <div class="config-details" v-if="type.description">
-                {{ type.description }}
+              <div class="config-details">
+                {{ template.template.substring(0, 100) }}{{ template.template.length > 100 ? '...' : '' }}
               </div>
             </div>
             <div class="config-actions">
-              <button class="btn btn-sm btn-secondary" @click="editIndustryType(type)">
+              <button class="btn btn-sm btn-secondary" @click="previewPromptTemplate(template)">
+                👁️ 预览
+              </button>
+              <button class="btn btn-sm btn-secondary" @click="editPromptTemplate(template)">
                 ✏️ 编辑
               </button>
-              <button class="btn btn-sm btn-danger" @click="deleteIndustryType(type)">
+              <button 
+                v-if="!template.is_default"
+                class="btn btn-sm btn-success" 
+                @click="setDefaultTemplate(template)"
+              >
+                ⭐ 设为默认
+              </button>
+              <button 
+                v-if="!template.is_default"
+                class="btn btn-sm btn-danger" 
+                @click="deletePromptTemplate(template)"
+              >
                 🗑️ 删除
               </button>
             </div>
           </div>
         </div>
 
-        <!-- 添加/编辑行业类型对话框 -->
-        <div v-if="isAddingIndustryType || editingIndustryType" class="modal-overlay">
-          <div class="modal">
+        <!-- 添加/编辑提示词模板对话框 -->
+        <div v-if="isAddingPromptTemplate || editingPromptTemplate" class="modal-overlay">
+          <div class="modal prompt-modal">
             <div class="modal-header">
-              <h3>{{ isAddingIndustryType ? '添加行业类型' : '编辑行业类型' }}</h3>
-              <button class="modal-close" @click="cancelIndustryEdit">×</button>
+              <h3>{{ isAddingPromptTemplate ? '添加提示词模板' : '编辑提示词模板' }}</h3>
+              <button class="modal-close" @click="cancelPromptEdit">×</button>
             </div>
             <div class="modal-body">
               <div class="form-group">
-                <label>类型名称 *</label>
-                <input v-model="industryForm.name" type="text" placeholder="输入行业类型名称" required />
+                <label>模板名称 *</label>
+                <input v-model="promptForm.name" type="text" placeholder="输入模板名称" required />
               </div>
               <div class="form-group">
-                <label>描述（选填）</label>
-                <textarea v-model="industryForm.description" placeholder="输入类型描述（可选）"></textarea>
+                <label>模板内容 *</label>
+                <textarea 
+                  v-model="promptForm.template" 
+                  placeholder="输入提示词模板内容，使用 {content} 作为文章内容的占位符"
+                  rows="15"
+                  required
+                ></textarea>
+                <div class="template-help">
+                  <p>💡 提示：使用 <code>{content}</code> 作为文章内容的占位符</p>
+                  <p>📋 可以在模板中直接定义行业类型和新闻类型的分类标准</p>
+                  <button type="button" class="btn btn-sm btn-secondary" @click="useReferenceTemplate">
+                    📋 使用优化后的参考模板
+                  </button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>
+                  <input v-model="promptForm.isDefault" type="checkbox" />
+                  设为默认模板
+                </label>
               </div>
             </div>
             <div class="modal-footer">
-              <button class="btn btn-secondary" @click="cancelIndustryEdit">取消</button>
-              <button class="btn btn-primary" @click="saveIndustryType" :disabled="!industryForm.name.trim()">保存</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 新闻类型标签页 -->
-      <div v-if="activeTab === 'news'" class="tab-panel">
-        <div class="panel-header">
-          <h2>新闻类型管理</h2>
-          <button class="btn btn-primary" @click="showAddNewsType">
-            ➕ 添加类型
-          </button>
-        </div>
-
-        <!-- 新闻类型列表 -->
-        <div class="config-list">
-          <div 
-            v-for="type in newsTypes" 
-            :key="type.id"
-            class="config-item"
-          >
-            <div class="config-info">
-              <div class="config-name">
-                {{ type.icon }} {{ type.name }}
-              </div>
-              <div class="config-details" v-if="type.description">
-                {{ type.description }}
-              </div>
-            </div>
-            <div class="config-actions">
-              <button class="btn btn-sm btn-secondary" @click="editNewsType(type)">
-                ✏️ 编辑
-              </button>
-              <button class="btn btn-sm btn-danger" @click="deleteNewsType(type)">
-                🗑️ 删除
-              </button>
+              <button class="btn btn-secondary" @click="cancelPromptEdit">取消</button>
+              <button class="btn btn-primary" @click="savePromptTemplate" :disabled="!promptForm.name.trim() || !promptForm.template.trim()">保存</button>
             </div>
           </div>
         </div>
 
-        <!-- 添加/编辑新闻类型对话框 -->
-        <div v-if="isAddingNewsType || editingNewsType" class="modal-overlay">
-          <div class="modal">
+        <!-- 预览模板对话框 -->
+        <div v-if="previewingTemplate" class="modal-overlay">
+          <div class="modal preview-modal">
             <div class="modal-header">
-              <h3>{{ isAddingNewsType ? '添加新闻类型' : '编辑新闻类型' }}</h3>
-              <button class="modal-close" @click="cancelNewsEdit">×</button>
+              <h3>预览模板: {{ previewingTemplate.name }}</h3>
+              <button class="modal-close" @click="previewingTemplate = null">×</button>
             </div>
             <div class="modal-body">
-              <div class="form-group">
-                <label>类型名称 *</label>
-                <input v-model="newsForm.name" type="text" placeholder="输入新闻类型名称" required />
-              </div>
-              <div class="form-group">
-                <label>描述（选填）</label>
-                <textarea v-model="newsForm.description" placeholder="输入类型描述（可选）"></textarea>
+              <div class="preview-content">
+                <pre>{{ previewingTemplate.template }}</pre>
               </div>
             </div>
             <div class="modal-footer">
-              <button class="btn btn-secondary" @click="cancelNewsEdit">取消</button>
-              <button class="btn btn-primary" @click="saveNewsType" :disabled="!newsForm.name.trim()">保存</button>
+              <button class="btn btn-secondary" @click="previewingTemplate = null">关闭</button>
             </div>
           </div>
         </div>
@@ -255,7 +245,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import type { LlmConfig, IndustryType, NewsType, AllSettings } from '../types'
+import type { LlmConfig, PromptTemplate, AllSettings } from '../types'
 
 // 当前选中的标签页
 const activeTab = ref('llm')
@@ -265,15 +255,11 @@ const llmConfigs = ref<LlmConfig[]>([])
 const editingLlmConfig = ref<LlmConfig | null>(null)
 const isAddingLlmConfig = ref(false)
 
-// 行业类型列表
-const industryTypes = ref<IndustryType[]>([])
-const editingIndustryType = ref<IndustryType | null>(null)
-const isAddingIndustryType = ref(false)
-
-// 新闻类型列表
-const newsTypes = ref<NewsType[]>([])
-const editingNewsType = ref<NewsType | null>(null)
-const isAddingNewsType = ref(false)
+// 提示词模板列表
+const promptTemplates = ref<PromptTemplate[]>([])
+const editingPromptTemplate = ref<PromptTemplate | null>(null)
+const isAddingPromptTemplate = ref(false)
+const previewingTemplate = ref<PromptTemplate | null>(null)
 
 // 新增/编辑表单数据
 const llmForm = ref({
@@ -286,16 +272,10 @@ const llmForm = ref({
   enabled: true
 })
 
-const industryForm = ref({
+const promptForm = ref({
   name: '',
-  description: '',
-  icon: '🏭'
-})
-
-const newsForm = ref({
-  name: '',
-  description: '',
-  icon: '📰'
+  template: '',
+  isDefault: false
 })
 
 
@@ -416,144 +396,180 @@ const testLlmConfig = async (config: LlmConfig) => {
   }
 }
 
-// 行业类型管理方法
-const showAddIndustryType = () => {
-  isAddingIndustryType.value = true
-  editingIndustryType.value = null
-  resetIndustryForm()
-}
-
-const editIndustryType = (type: IndustryType) => {
-  editingIndustryType.value = type
-  isAddingIndustryType.value = false
-  industryForm.value = {
-    name: type.name,
-    description: type.description || '',
-    icon: type.icon
-  }
-}
-
-const resetIndustryForm = () => {
-  industryForm.value = {
-    name: '',
-    description: '',
-    icon: '🏭'
-  }
-}
-
-const cancelIndustryEdit = () => {
-  isAddingIndustryType.value = false
-  editingIndustryType.value = null
-  resetIndustryForm()
-}
-
-const saveIndustryType = async () => {
+// 提示词模板管理方法
+const createDefaultTemplates = async () => {
   try {
-    if (isAddingIndustryType.value) {
-      await invoke('add_industry_type', {
-        name: industryForm.value.name,
-        description: industryForm.value.description || null
-      })
-    } else if (editingIndustryType.value) {
-      await invoke('update_industry_type', {
-        id: editingIndustryType.value.id,
-        name: industryForm.value.name,
-        description: industryForm.value.description || null
-      })
-    }
+    await invoke('create_default_prompt_templates')
     await loadAllSettings()
-    cancelIndustryEdit()
+    alert('默认模板创建成功')
   } catch (error) {
-    console.error('保存行业类型失败:', error)
+    console.error('创建默认模板失败:', error)
+    alert('创建失败: ' + error)
+  }
+}
+
+const showAddPromptTemplate = () => {
+  isAddingPromptTemplate.value = true
+  editingPromptTemplate.value = null
+  resetPromptForm()
+}
+
+const editPromptTemplate = (template: PromptTemplate) => {
+  editingPromptTemplate.value = template
+  isAddingPromptTemplate.value = false
+  promptForm.value = {
+    name: template.name,
+    template: template.template,
+    isDefault: template.is_default
+  }
+}
+
+const resetPromptForm = () => {
+  promptForm.value = {
+    name: '',
+    template: '',
+    isDefault: false
+  }
+}
+
+// 使用参考模板
+const useReferenceTemplate = () => {
+  promptForm.value.template = `分析以下文章内容，提取新闻信息：
+
+{content}
+
+行业类型：数据中心、算力、云计算、人工智能、大数据、跨境数据
+
+新闻类型：融资投资、政策法规、市场动态、技术创新、财务报告、战略合作、会展信息、项目动态
+
+重要提醒：
+- 仅识别真正的新闻类内容
+- 剔除技术分享、宣传推广类软文
+- 剔除产品介绍、教程类内容
+- 剔除广告营销、品牌宣传内容
+- 只提取具有新闻价值的事件信息
+
+返回JSON格式：
+{
+  "has_news": true,
+  "news_list": [
+    {
+      "title": "新闻标题",
+      "summary": "详细摘要",
+      "industry_type": "行业类型",
+      "news_type": "新闻类型",
+      "confidence": 0.8
+    }
+  ],
+  "analysis_summary": "分析完成"
+}`
+}
+
+const cancelPromptEdit = () => {
+  isAddingPromptTemplate.value = false
+  editingPromptTemplate.value = null
+  resetPromptForm()
+}
+
+const savePromptTemplate = async () => {
+  console.log('开始保存提示词模板...', {
+    isAdding: isAddingPromptTemplate.value,
+    isEditing: !!editingPromptTemplate.value,
+    formData: promptForm.value
+  })
+  
+  try {
+    if (isAddingPromptTemplate.value) {
+      console.log('调用 add_prompt_template...')
+      await invoke('add_prompt_template', {
+        template: {
+          name: promptForm.value.name,
+          template: promptForm.value.template,
+          is_default: promptForm.value.isDefault
+        }
+      })
+      console.log('add_prompt_template 调用成功')
+    } else if (editingPromptTemplate.value) {
+      console.log('调用 update_prompt_template...')
+      await invoke('update_prompt_template', {
+        id: editingPromptTemplate.value.id,
+        template: {
+          name: promptForm.value.name,
+          template: promptForm.value.template,
+          is_default: promptForm.value.isDefault
+        }
+      })
+      console.log('update_prompt_template 调用成功')
+    }
+    
+    console.log('重新加载设置...')
+    await loadAllSettings()
+    console.log('设置重新加载完成')
+    
+    cancelPromptEdit()
+    console.log('保存流程完成')
+  } catch (error) {
+    console.error('保存提示词模板失败:', error)
     alert('保存失败: ' + error)
   }
 }
 
-const deleteIndustryType = async (type: IndustryType) => {
-  if (confirm(`确定要删除行业类型 "${type.name}" 吗？`)) {
+const deletePromptTemplate = async (template: PromptTemplate) => {
+  if (confirm(`确定要删除模板 "${template.name}" 吗？`)) {
     try {
-      await invoke('delete_industry_type', { id: type.id })
+      await invoke('delete_prompt_template', { id: template.id })
       await loadAllSettings()
     } catch (error) {
-      console.error('删除行业类型失败:', error)
+      console.error('删除提示词模板失败:', error)
       alert('删除失败: ' + error)
     }
   }
 }
 
-// 新闻类型管理方法
-const showAddNewsType = () => {
-  isAddingNewsType.value = true
-  editingNewsType.value = null
-  resetNewsForm()
-}
-
-const editNewsType = (type: NewsType) => {
-  editingNewsType.value = type
-  isAddingNewsType.value = false
-  newsForm.value = {
-    name: type.name,
-    description: type.description || '',
-    icon: type.icon
-  }
-}
-
-const resetNewsForm = () => {
-  newsForm.value = {
-    name: '',
-    description: '',
-    icon: '📰'
-  }
-}
-
-const cancelNewsEdit = () => {
-  isAddingNewsType.value = false
-  editingNewsType.value = null
-  resetNewsForm()
-}
-
-const saveNewsType = async () => {
+const setDefaultTemplate = async (template: PromptTemplate) => {
   try {
-    if (isAddingNewsType.value) {
-      await invoke('add_news_type', {
-        name: newsForm.value.name,
-        description: newsForm.value.description || null
-      })
-    } else if (editingNewsType.value) {
-      await invoke('update_news_type', {
-        id: editingNewsType.value.id,
-        name: newsForm.value.name,
-        description: newsForm.value.description || null
-      })
+    // 先将所有模板设为非默认
+    for (const t of promptTemplates.value) {
+      if (t.is_default) {
+        await invoke('update_prompt_template', {
+          id: t.id,
+          template: {
+            name: t.name,
+            template: t.template,
+            is_default: false
+          }
+        })
+      }
     }
+    
+    // 设置新的默认模板
+    await invoke('update_prompt_template', {
+      id: template.id,
+      template: {
+        name: template.name,
+        template: template.template,
+        is_default: true
+      }
+    })
+    
     await loadAllSettings()
-    cancelNewsEdit()
+    alert('已设为默认模板')
   } catch (error) {
-    console.error('保存新闻类型失败:', error)
-    alert('保存失败: ' + error)
+    console.error('设置默认模板失败:', error)
+    alert('设置失败: ' + error)
   }
 }
 
-const deleteNewsType = async (type: NewsType) => {
-  if (confirm(`确定要删除新闻类型 "${type.name}" 吗？`)) {
-    try {
-      await invoke('delete_news_type', { id: type.id })
-      await loadAllSettings()
-    } catch (error) {
-      console.error('删除新闻类型失败:', error)
-      alert('删除失败: ' + error)
-    }
-  }
+const previewPromptTemplate = (template: PromptTemplate) => {
+  previewingTemplate.value = template
 }
-
 
 // 加载所有设置
 const loadAllSettings = async () => {
   try {
     const settings = await invoke<AllSettings>('load_all_settings')
     llmConfigs.value = settings.llm_configs
-    industryTypes.value = settings.industry_types
-    newsTypes.value = settings.news_types
+    promptTemplates.value = settings.prompt_templates || []
   } catch (error) {
     console.error('加载设置失败:', error)
   }
@@ -728,10 +744,76 @@ onMounted(() => {
   color: white;
 }
 
+.status-badge.default {
+  background: #667eea;
+  color: white;
+}
+
 .config-actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.header-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.prompt-item.default {
+  border-color: #667eea;
+  background: #f8f9ff;
+}
+
+.prompt-modal {
+  max-width: 800px;
+}
+
+.preview-modal {
+  max-width: 900px;
+}
+
+.preview-content {
+  max-height: 60vh;
+  overflow-y: auto;
+  background: #f8f9fa;
+  border: 1px solid #e9ecef;
+  border-radius: 6px;
+  padding: 16px;
+}
+
+.preview-content pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #2c3e50;
+}
+
+.template-help {
+  margin-top: 8px;
+  padding: 12px;
+  background: #f8f9fa;
+  border: 1px solid #e9ecef;
+  border-radius: 6px;
+}
+
+.template-help p {
+  margin: 4px 0;
+  font-size: 12px;
+  color: #6c757d;
+}
+
+.template-help code {
+  background: #e9ecef;
+  padding: 2px 4px;
+  border-radius: 3px;
+  font-family: 'Courier New', monospace;
+  font-size: 11px;
+  color: #495057;
 }
 
 /* 按钮样式 */

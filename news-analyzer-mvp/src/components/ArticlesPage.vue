@@ -76,7 +76,8 @@ const selectedArticles = ref<string[]>([])
 const analyzing = ref(false)
 
 const allSelected = computed(() => {
-  return articles.value.length > 0 && selectedArticles.value.length === articles.value.length
+  const articlesList = articles.value || []
+  return articlesList.length > 0 && selectedArticles.value.length === articlesList.length
 })
 
 onMounted(() => {
@@ -114,13 +115,14 @@ const loadArticles = async () => {
 const openArticle = (articleId: string) => {
   console.log('=== 点击文章事件触发 ===')
   console.log('文章ID:', articleId)
-  console.log('文章标题:', articles.value.find(a => a.id === articleId)?.title)
+  const articlesList = articles.value || []
+  console.log('文章标题:', articlesList.find(a => a.id === articleId)?.title)
   
   const url = `https://mp.weixin.qq.com/s/${articleId}`
   console.log('构造的URL:', url)
   
   // 显示确认对话框
-  const confirmed = confirm(`是否打开文章？\n\n标题: ${articles.value.find(a => a.id === articleId)?.title}\n链接: ${url}`)
+  const confirmed = confirm(`是否打开文章？\n\n标题: ${articlesList.find(a => a.id === articleId)?.title}\n链接: ${url}`)
   
   if (confirmed) {
     console.log('用户确认打开链接')
@@ -158,7 +160,7 @@ const toggleSelectAll = () => {
   if (allSelected.value) {
     selectedArticles.value = []
   } else {
-    selectedArticles.value = articles.value.map(article => article.id)
+    selectedArticles.value = (articles.value || []).map(article => article.id)
   }
 }
 
@@ -180,18 +182,16 @@ const startAnalysis = async () => {
   try {
     analyzing.value = true
     
-    // 构建分析请求
-    const request: AnalysisRequest = {
-      article_ids: selectedArticles.value,
-      industry_type_ids: ['1', '2', '3'], // 暂时使用默认值
-      news_type_ids: ['1', '2', '3'] // 暂时使用默认值
+    // 获取默认提示词模板
+    const defaultTemplate = await invoke<any>('get_default_prompt_template')
+    if (!defaultTemplate) {
+      alert('请先在设置页面配置提示词模板')
+      return
     }
     
-    // 调用后端分析API
+    // 调用后端分析API（使用新的参数格式）
     const taskId = await invoke<string>('start_analysis', {
-      article_ids: request.article_ids,
-      industry_type_ids: request.industry_type_ids,
-      news_type_ids: request.news_type_ids
+      articleIds: selectedArticles.value
     })
     
     alert(`分析任务已启动，任务ID: ${taskId}`)

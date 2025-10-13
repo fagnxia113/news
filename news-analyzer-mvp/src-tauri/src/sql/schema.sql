@@ -74,29 +74,18 @@ CREATE TABLE IF NOT EXISTS llm_configs (
 
 CREATE INDEX IF NOT EXISTS idx_llm_configs_enabled ON llm_configs(enabled);
 
--- 行业类型表
-CREATE TABLE IF NOT EXISTS industry_types (
+-- 提示词模板表
+CREATE TABLE IF NOT EXISTS prompt_templates (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
-    description TEXT,
-    icon TEXT NOT NULL DEFAULT '🏭',
+    template TEXT NOT NULL,
+    is_default BOOLEAN NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_industry_types_name ON industry_types(name);
-
--- 新闻类型表
-CREATE TABLE IF NOT EXISTS news_types (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE,
-    description TEXT,
-    icon TEXT NOT NULL DEFAULT '📰',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_news_types_name ON news_types(name);
+CREATE INDEX IF NOT EXISTS idx_prompt_templates_name ON prompt_templates(name);
+CREATE INDEX IF NOT EXISTS idx_prompt_templates_is_default ON prompt_templates(is_default);
 
 -- 智能分析任务表
 CREATE TABLE IF NOT EXISTS analysis_tasks (

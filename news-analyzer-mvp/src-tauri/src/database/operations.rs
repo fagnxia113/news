@@ -397,136 +397,107 @@ impl Database {
         Ok(config)
     }
     
-    // 行业类型操作
-    pub fn insert_industry_type(&self, industry_type: &IndustryType) -> Result<()> {
+    // 提示词模板操作
+    pub fn insert_prompt_template(&self, template: &PromptTemplate) -> Result<()> {
         let conn = self.get_connection();
+        
+        // 如果设置为默认，先将其他模板设为非默认
+        if template.is_default {
+            conn.execute("UPDATE prompt_templates SET is_default = 0", [])?;
+        }
+        
         conn.execute(
-            "INSERT INTO industry_types (id, name, description, icon, created_at, updated_at)
+            "INSERT INTO prompt_templates (id, name, template, is_default, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
-                industry_type.id,
-                industry_type.name,
-                industry_type.description,
-                industry_type.icon,
-                industry_type.created_at,
-                industry_type.updated_at,
+                template.id,
+                template.name,
+                template.template,
+                template.is_default,
+                template.created_at,
+                template.updated_at,
             ],
         )?;
         Ok(())
     }
     
-    pub fn get_all_industry_types(&self) -> Result<Vec<IndustryType>> {
+    pub fn get_all_prompt_templates(&self) -> Result<Vec<PromptTemplate>> {
         let conn = self.get_connection();
         let mut stmt = conn.prepare(
-            "SELECT id, name, description, icon, created_at, updated_at
-             FROM industry_types ORDER BY created_at DESC"
+            "SELECT id, name, template, is_default, created_at, updated_at
+             FROM prompt_templates ORDER BY is_default DESC, created_at DESC"
         )?;
         
-        let types = stmt.query_map([], |row| {
-            Ok(IndustryType {
+        let templates = stmt.query_map([], |row| {
+            Ok(PromptTemplate {
                 id: row.get(0)?,
                 name: row.get(1)?,
-                description: row.get(2)?,
-                icon: row.get(3)?,
+                template: row.get(2)?,
+                is_default: row.get(3)?,
                 created_at: row.get(4)?,
                 updated_at: row.get(5)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
         
-        Ok(types)
+        Ok(templates)
     }
     
-    pub fn update_industry_type(&self, id: &str, industry_type: &IndustryType) -> Result<()> {
+    pub fn update_prompt_template(&self, id: &str, template: &PromptTemplate) -> Result<()> {
         let conn = self.get_connection();
+        
+        // 如果设置为默认，先将其他模板设为非默认
+        if template.is_default {
+            conn.execute("UPDATE prompt_templates SET is_default = 0 WHERE id != ?1", params![id])?;
+        }
+        
         conn.execute(
-            "UPDATE industry_types SET name = ?1, description = ?2, icon = ?3, updated_at = datetime('now') WHERE id = ?4",
+            "UPDATE prompt_templates SET name = ?1, template = ?2, is_default = ?3, updated_at = datetime('now') WHERE id = ?4",
             params![
-                industry_type.name,
-                industry_type.description,
-                industry_type.icon,
+                template.name,
+                template.template,
+                template.is_default,
                 id,
             ],
         )?;
         Ok(())
     }
     
-    pub fn delete_industry_type(&self, id: &str) -> Result<()> {
+    pub fn delete_prompt_template(&self, id: &str) -> Result<()> {
         let conn = self.get_connection();
-        conn.execute("DELETE FROM industry_types WHERE id = ?1", params![id])?;
+        conn.execute("DELETE FROM prompt_templates WHERE id = ?1", params![id])?;
         Ok(())
     }
     
-    // 新闻类型操作
-    pub fn insert_news_type(&self, news_type: &NewsType) -> Result<()> {
-        let conn = self.get_connection();
-        conn.execute(
-            "INSERT INTO news_types (id, name, description, icon, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                news_type.id,
-                news_type.name,
-                news_type.description,
-                news_type.icon,
-                news_type.created_at,
-                news_type.updated_at,
-            ],
-        )?;
-        Ok(())
-    }
-    
-    pub fn get_all_news_types(&self) -> Result<Vec<NewsType>> {
+    pub fn get_default_prompt_template(&self) -> Result<Option<PromptTemplate>> {
         let conn = self.get_connection();
         let mut stmt = conn.prepare(
-            "SELECT id, name, description, icon, created_at, updated_at
-             FROM news_types ORDER BY created_at DESC"
+            "SELECT id, name, template, is_default, created_at, updated_at
+             FROM prompt_templates WHERE is_default = 1 LIMIT 1"
         )?;
         
-        let types = stmt.query_map([], |row| {
-            Ok(NewsType {
+        let template = stmt.query_row([], |row| {
+            Ok(PromptTemplate {
                 id: row.get(0)?,
                 name: row.get(1)?,
-                description: row.get(2)?,
-                icon: row.get(3)?,
+                template: row.get(2)?,
+                is_default: row.get(3)?,
                 created_at: row.get(4)?,
                 updated_at: row.get(5)?,
             })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        }).optional()?;
         
-        Ok(types)
-    }
-    
-    pub fn update_news_type(&self, id: &str, news_type: &NewsType) -> Result<()> {
-        let conn = self.get_connection();
-        conn.execute(
-            "UPDATE news_types SET name = ?1, description = ?2, icon = ?3, updated_at = datetime('now') WHERE id = ?4",
-            params![
-                news_type.name,
-                news_type.description,
-                news_type.icon,
-                id,
-            ],
-        )?;
-        Ok(())
-    }
-    
-    pub fn delete_news_type(&self, id: &str) -> Result<()> {
-        let conn = self.get_connection();
-        conn.execute("DELETE FROM news_types WHERE id = ?1", params![id])?;
-        Ok(())
+        Ok(template)
     }
     
     // 获取所有设置
     pub fn get_all_settings(&self) -> Result<AllSettings> {
         let llm_configs = self.get_all_llm_configs()?;
-        let industry_types = self.get_all_industry_types()?;
-        let news_types = self.get_all_news_types()?;
+        let prompt_templates = self.get_all_prompt_templates()?;
         
         Ok(AllSettings {
             llm_configs,
-            industry_types,
-            news_types,
+            prompt_templates,
         })
     }
     

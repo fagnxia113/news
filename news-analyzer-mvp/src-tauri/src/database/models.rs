@@ -84,21 +84,11 @@ pub struct LlmConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct IndustryType {
+pub struct PromptTemplate {
     pub id: String,
     pub name: String,
-    pub description: Option<String>,
-    pub icon: String,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NewsType {
-    pub id: String,
-    pub name: String,
-    pub description: Option<String>,
-    pub icon: String,
+    pub template: String,
+    pub is_default: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -106,8 +96,7 @@ pub struct NewsType {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AllSettings {
     pub llm_configs: Vec<LlmConfig>,
-    pub industry_types: Vec<IndustryType>,
-    pub news_types: Vec<NewsType>,
+    pub prompt_templates: Vec<PromptTemplate>,
 }
 
 // 智能分析相关数据模型

@@ -59,35 +59,24 @@ export interface LlmConfig {
   updated_at: string;
 }
 
-export interface IndustryType {
+export interface PromptTemplate {
   id: string;
   name: string;
-  description?: string;
-  icon: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface NewsType {
-  id: string;
-  name: string;
-  description?: string;
-  icon: string;
+  template: string;
+  is_default: boolean;
   created_at: string;
   updated_at: string;
 }
 
 export interface AllSettings {
   llm_configs: LlmConfig[];
-  industry_types: IndustryType[];
-  news_types: NewsType[];
+  prompt_templates: PromptTemplate[];
 }
 
 // 智能分析相关类型
 export interface AnalysisRequest {
   article_ids: string[];
-  industry_type_ids: string[];
-  news_type_ids: string[];
+  prompt_template: string;
 }
 
 export interface AnalysisTask {

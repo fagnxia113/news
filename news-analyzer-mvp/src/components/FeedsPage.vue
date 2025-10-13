@@ -412,27 +412,19 @@ const startAnalysis = async () => {
   }
 
   try {
-    // 获取行业类型和新闻类型
-    const settings: AllSettings = await invoke('load_all_settings')
-    const industryTypes = settings.industry_types.map((type: any) => type.id)
-    const newsTypes = settings.news_types.map((type: any) => type.id)
-
-    if (industryTypes.length === 0 || newsTypes.length === 0) {
-      alert('请先在设置中配置行业类型和新闻类型')
+    // 获取默认提示词模板
+    const defaultTemplate = await invoke<any>('get_default_prompt_template')
+    if (!defaultTemplate) {
+      alert('请先在设置页面配置提示词模板')
       return
     }
+    
+    console.log('开始分析文章，文章数量:', articleIds.length)
 
-    // 构建分析请求
-    const analysisRequest = {
-      article_ids: articleIds,
-      industry_type_ids: industryTypes,
-      news_type_ids: newsTypes
-    }
-
-    console.log('开始分析文章:', analysisRequest)
-
-    // 调用分析命令
-    const taskId: string = await invoke('start_analysis', { request: analysisRequest })
+    // 调用分析命令（使用新的参数格式）
+    const taskId: string = await invoke('start_analysis', {
+      articleIds: articleIds
+    })
     
     alert(`分析任务已启动，任务ID: ${taskId.slice(0, 8)}...`)
     

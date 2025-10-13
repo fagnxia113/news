@@ -237,12 +237,12 @@ const filters = ref({
 
 // 获取唯一的行业类型和新闻类型
 const uniqueIndustryTypes = computed(() => {
-  const types = new Set(analyzedNews.value.map(news => news.industry_type))
+  const types = new Set((analyzedNews.value || []).map(news => news.industry_type))
   return Array.from(types).sort()
 })
 
 const uniqueNewsTypes = computed(() => {
-  const types = new Set(analyzedNews.value.map(news => news.news_type))
+  const types = new Set((analyzedNews.value || []).map(news => news.news_type))
   return Array.from(types).sort()
 })
 

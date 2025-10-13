@@ -7,9 +7,6 @@
         <PlusIcon />
         添加读书账号
       </button>
-      <button class="btn btn-secondary" @click="clearBlacklist">
-        清理黑名单
-      </button>
     </div>
     
     <div class="accounts-table">
@@ -46,14 +43,6 @@
                 <option value="2">禁用</option>
                 <option value="0">失效</option>
               </select>
-              <button 
-                v-if="account.status === 0" 
-                class="btn btn-primary btn-small" 
-                @click="unbanAccount(account.id)"
-                title="解封账号"
-              >
-                解封
-              </button>
               <button class="btn btn-danger btn-small" @click="deleteAccount(account.id)">删除</button>
             </td>
           </tr>
@@ -375,45 +364,6 @@ const deleteAccount = async (accountId: string) => {
   }
 }
 
-const unbanAccount = async (accountId: string) => {
-  if (confirm('确定要解封此账号吗？这将移除黑名单记录并启用账号。')) {
-    try {
-      const result = await invoke<string>('unban_account', { accountId })
-      await loadAccounts()
-      
-      statusMessage.value = result
-      setTimeout(() => {
-        statusMessage.value = ''
-      }, 3000)
-    } catch (error) {
-      console.error('解封账号失败:', error)
-      statusMessage.value = '解封账号失败'
-      setTimeout(() => {
-        statusMessage.value = ''
-      }, 3000)
-    }
-  }
-}
-
-const clearBlacklist = async () => {
-  if (confirm('确定要清理所有黑名单记录吗？这将启用所有被封禁的账号。')) {
-    try {
-      const result = await invoke<string>('clear_all_blacklist')
-      await loadAccounts()
-      
-      statusMessage.value = result
-      setTimeout(() => {
-        statusMessage.value = ''
-      }, 3000)
-    } catch (error) {
-      console.error('清理黑名单失败:', error)
-      statusMessage.value = '清理黑名单失败'
-      setTimeout(() => {
-        statusMessage.value = ''
-      }, 3000)
-    }
-  }
-}
 </script>
 
 <style scoped>
