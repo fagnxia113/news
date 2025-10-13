@@ -256,7 +256,7 @@ const allSelected = computed(() => {
 })
 
 // 实时进度更新
-let progressUpdateInterval: number | null = null
+let progressUpdateInterval: NodeJS.Timeout | null = null
 
 const startProgressUpdate = () => {
   stopProgressUpdate() // 先停止之前的定时器

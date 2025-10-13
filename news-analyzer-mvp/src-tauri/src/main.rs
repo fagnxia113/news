@@ -63,6 +63,7 @@ fn main() {
             commands::update_account_status,
             commands::delete_account,
             commands::unban_account,
+            commands::clear_all_blacklist,
             
             // 订阅源管理
             commands::add_feed_from_url,

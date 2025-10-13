@@ -3,6 +3,13 @@
     <div class="accounts-header">
       <div class="accounts-count">共 {{ accounts.length }} 个账号</div>
       <div v-if="statusMessage" class="status-message">{{ statusMessage }}</div>
+      <button class="btn btn-primary" @click="openLoginModal">
+        <PlusIcon />
+        添加读书账号
+      </button>
+      <button class="btn btn-secondary" @click="clearBlacklist">
+        清理黑名单
+      </button>
     </div>
     
     <div class="accounts-table">
@@ -55,30 +62,38 @@
     </div>
 
     <!-- 登录对话框 -->
-    <div v-if="localShowLoginModal" class="modal-overlay" @click="localShowLoginModal = false">
+    <div v-if="showLoginModal" class="modal-overlay" @click="closeLoginModal">
       <div class="modal" @click.stop>
         <div class="modal-header">
-          <div class="modal-title">添加微信账号</div>
-          <button class="modal-close" @click="localShowLoginModal = false">×</button>
+          <div class="modal-title">添加读书账号</div>
+          <button class="modal-close" @click="closeLoginModal">×</button>
         </div>
         <div class="modal-body">
-          <div v-if="loginQRCode" class="qr-code">
-            <div class="qr-image-container">
-              <img 
-                :src="`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(loginQRCode.scan_url)}`" 
-                alt="登录二维码"
-                @load="onImageLoad"
-                @error="onImageError"
-              />
-              <div v-if="imageLoading" class="image-loading">加载中...</div>
-              <div v-if="imageError" class="image-error">图片加载失败</div>
+          <div class="login-content">
+            <div v-if="loginData && loginData.uuid" class="qr-container">
+              <div class="qr-wrapper">
+                <!-- 错误遮罩 -->
+                <div v-if="loginResult?.message" class="error-overlay">
+                  <div class="error-message">{{ loginResult.message }}</div>
+                </div>
+                <canvas ref="qrCanvas" width="150" height="150"></canvas>
+              </div>
+              <div class="login-text">
+                微信扫码登录
+                <span v-if="!loginResult?.message && countdown > 0" class="countdown">({countdown}s)</span>
+              </div>
             </div>
-            <div class="login-status">{{ loginStatusText }}</div>
-            <div v-if="countdown > 0" class="countdown">
-              二维码将在 {{ countdown }} 秒后过期
+            <div v-else class="loading">
+              <div class="spinner"></div>
+              二维码加载中
+              <!-- 调试信息 -->
+              <div style="font-size: 10px; color: #999; margin-top: 10px;">
+                调试: loginData={{ loginData ? '有数据' : '无数据' }}
+                <br>
+                调试: loginData.uuid={{ loginData?.uuid || 'null' }}
+              </div>
             </div>
           </div>
-          <div v-else class="loading">加载二维码中...</div>
         </div>
       </div>
     </div>
@@ -86,29 +101,60 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { ref, onMounted, onUnmounted, watch, h, nextTick } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import type { WeChatAccount, LoginQRCode } from '../types'
+import QRCode from 'qrcode'
+import type { WeChatAccount, LoginQRCode, LoginResult } from '../types'
 
-const props = defineProps<{
-  showLoginModal: boolean
-}>()
-
-const emit = defineEmits<{
-  'close-login-modal': []
-}>()
+// PlusIcon 组件
+const PlusIcon = () => h('svg', {
+  width: '16',
+  height: '16',
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  'stroke-width': '2'
+}, [
+  h('line', { x1: '12', y1: '5', x2: '12', y2: '19' }),
+  h('line', { x1: '5', y1: '12', x2: '19', y2: '12' })
+])
 
 const accounts = ref<WeChatAccount[]>([])
-const localShowLoginModal = ref(false)
-const loginQRCode = ref<LoginQRCode | null>(null)
-const loginStatusText = ref('请使用微信扫描二维码')
-const countdown = ref(120)
-const imageLoading = ref(true)
-const imageError = ref(false)
+const showLoginModal = ref(false)
+const loginData = ref<LoginQRCode | null>(null)
+const loginResult = ref<LoginResult | null>(null)
+const countdown = ref(0)
 const statusMessage = ref('')
+const qrCanvas = ref<HTMLCanvasElement | null>(null)
 
-let pollingTimer: number | null = null
-let countdownTimer: number | null = null
+let pollingTimer: NodeJS.Timeout | null = null
+let countdownTimer: NodeJS.Timeout | null = null
+
+// 使用真正的二维码库生成二维码
+const generateQRCode = async (text: string, canvas: HTMLCanvasElement) => {
+  try {
+    await QRCode.toCanvas(canvas, text, {
+      width: 150,
+      margin: 1,
+      color: {
+        dark: '#000000',
+        light: '#ffffff'
+      }
+    })
+  } catch (error) {
+    console.error('生成二维码失败:', error)
+    // 如果生成失败，显示错误信息
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, 150, 150)
+      ctx.fillStyle = '#dc3545'
+      ctx.font = '14px Arial'
+      ctx.textAlign = 'center'
+      ctx.fillText('二维码生成失败', 75, 75)
+    }
+  }
+}
 
 onMounted(() => {
   loadAccounts()
@@ -118,20 +164,19 @@ onUnmounted(() => {
   stopPolling()
 })
 
-// 监听props变化
-watch(() => props.showLoginModal, (newValue) => {
-  localShowLoginModal.value = newValue
-  if (newValue) {
-    startLogin()
+// 监听loginData变化，生成二维码
+watch(loginData, async (newData) => {
+  if (newData) {
+    // 等待DOM更新
+    await nextTick()
+    // 等待一小段时间确保canvas元素完全准备好
+    setTimeout(async () => {
+      if (qrCanvas.value) {
+        await generateQRCode(newData.scan_url, qrCanvas.value)
+      }
+    }, 100)
   }
-})
-
-// 监听本地modal状态变化
-watch(localShowLoginModal, (newValue) => {
-  if (!newValue) {
-    emit('close-login-modal')
-  }
-})
+}, { immediate: true })
 
 const loadAccounts = async () => {
   try {
@@ -141,60 +186,105 @@ const loadAccounts = async () => {
   }
 }
 
+const openLoginModal = async () => {
+  console.log('openLoginModal 被调用')
+  showLoginModal.value = true
+  console.log('showLoginModal 设置为:', showLoginModal.value)
+  // 等待DOM更新后再开始登录
+  await nextTick()
+  console.log('DOM 更新完成，开始调用 startLogin')
+  await startLogin()
+}
+
+const closeLoginModal = () => {
+  console.log('closeLoginModal 被调用')
+  showLoginModal.value = false
+  stopPolling()
+  loginData.value = null
+  loginResult.value = null
+  console.log('登录模态框已关闭，数据已清理')
+}
+
 const startLogin = async () => {
   try {
-    console.log('开始获取登录二维码...')
-    const result = await invoke<LoginQRCode>('get_login_qrcode')
-    console.log('获取到的二维码数据:', result)
-    loginQRCode.value = result
+    console.log('startLogin 函数开始执行')
+    console.log('调用 get_login_qrcode 命令...')
+    loginData.value = await invoke<LoginQRCode>('get_login_qrcode')
+    console.log('获取到登录二维码:', loginData.value)
+    console.log('loginData.value.uuid:', loginData.value?.uuid)
+    console.log('loginData.value.scan_url:', loginData.value?.scan_url)
+    
+    countdown.value = 60
     startPolling()
     startCountdown()
+    
+    // 直接在这里生成二维码，不依赖watch
+    await nextTick()
+    setTimeout(async () => {
+      console.log('准备生成二维码, qrCanvas.value:', qrCanvas.value, 'loginData.value:', loginData.value)
+      if (qrCanvas.value && loginData.value) {
+        console.log('开始生成二维码，URL:', loginData.value.scan_url)
+        await generateQRCode(loginData.value.scan_url, qrCanvas.value)
+        console.log('二维码生成完成')
+      } else {
+        console.error('无法生成二维码 - canvas或数据为空')
+        console.error('qrCanvas.value:', qrCanvas.value)
+        console.error('loginData.value:', loginData.value)
+      }
+    }, 200)
   } catch (error) {
     console.error('获取二维码失败:', error)
-    loginStatusText.value = `获取二维码失败: ${error}`
-    // 不要让错误导致应用崩溃
+    statusMessage.value = '获取二维码失败'
   }
 }
 
 const startPolling = () => {
-  if (!loginQRCode.value) return
+  if (!loginData.value) return
   
   pollingTimer = setInterval(async () => {
-    // 检查轮询是否已经被停止
-    if (!pollingTimer) return
+    if (!loginData.value || !pollingTimer) return
     
     try {
-      const result = await invoke('check_login_status', { uuid: loginQRCode.value!.uuid })
+      const result = await invoke<LoginResult>('check_login_status', { 
+        uuid: loginData.value.uuid 
+      })
       
-      if (result) {
-        loginStatusText.value = '登录成功！正在保存账号...'
-        stopPolling()
-        
-        try {
-          // 保存账号到数据库
-          const savedAccount = await invoke('save_wechat_account', { loginResult: result })
-          console.log('账号保存成功:', savedAccount)
-          
-          loginStatusText.value = '账号保存成功！'
-          
-          // 重新加载账号列表
-          await loadAccounts()
-          
-          setTimeout(() => {
-            localShowLoginModal.value = false
-            loginQRCode.value = null
-          }, 1000)
-        } catch (saveError) {
-          console.error('保存账号失败:', saveError)
-          loginStatusText.value = `保存账号失败: ${saveError}`
-        }
+      loginResult.value = result
+      
+      // 登录成功
+      if (result && result.vid && result.token && result.username) {
+        await saveAccount(result)
+      }
+      // 登录失败（有错误信息）
+      else if (result && result.message) {
+        // 错误信息已经在UI中显示，继续轮询
+      }
+      // 继续等待
+      else {
+        // 继续轮询
       }
     } catch (error) {
-      // 检查轮询是否已经被停止
-      if (!pollingTimer) return
       console.error('检查登录状态失败:', error)
     }
   }, 2000)
+}
+
+const saveAccount = async (result: LoginResult) => {
+  if (!result.vid || !result.token || !result.username) return
+  
+  try {
+    await invoke('save_wechat_account', { loginResult: result })
+    statusMessage.value = '添加成功'
+    setTimeout(() => {
+      statusMessage.value = ''
+    }, 3000)
+    
+    closeLoginModal()
+    await loadAccounts()
+  } catch (error) {
+    console.error('保存账号失败:', error)
+    loginResult.value = { message: '保存账号失败' }
+  }
 }
 
 const stopPolling = () => {
@@ -209,14 +299,11 @@ const stopPolling = () => {
 }
 
 const startCountdown = () => {
-  countdown.value = 120
-  
   countdownTimer = setInterval(() => {
     countdown.value--
-    
     if (countdown.value <= 0) {
-      loginStatusText.value = '二维码已过期，请重新获取'
       stopPolling()
+      loginResult.value = { message: '二维码已过期' }
     }
   }, 1000)
 }
@@ -224,7 +311,7 @@ const startCountdown = () => {
 const statusClass = (status: number) => {
   const classes = {
     1: 'status-enabled',
-    2: 'status-disabled',
+    2: 'status-disabled', 
     0: 'status-invalid'
   }
   return classes[status as keyof typeof classes] || 'status-invalid'
@@ -251,9 +338,7 @@ const updateAccountStatus = async (accountId: string, event: Event) => {
   try {
     await invoke('update_account_status', { accountId, status: newStatus })
     await loadAccounts()
-    console.log(`账号状态已从 ${oldStatus} 更新为 ${newStatus}`)
     
-    // 显示成功消息
     const statusTextMap = { 1: '启用', 2: '禁用', 0: '失效' }
     statusMessage.value = `账号状态已更新为${statusTextMap[newStatus as keyof typeof statusTextMap]}`
     setTimeout(() => {
@@ -261,10 +346,8 @@ const updateAccountStatus = async (accountId: string, event: Event) => {
     }, 3000)
   } catch (error) {
     console.error('更新账号状态失败:', error)
-    // 恢复原状态
     target.value = String(oldStatus)
     
-    // 显示错误消息
     statusMessage.value = '状态更新失败'
     setTimeout(() => {
       statusMessage.value = ''
@@ -278,15 +361,12 @@ const deleteAccount = async (accountId: string) => {
       await invoke('delete_account', { accountId })
       await loadAccounts()
       
-      // 显示成功消息
       statusMessage.value = '账号删除成功'
       setTimeout(() => {
         statusMessage.value = ''
       }, 3000)
     } catch (error) {
       console.error('删除账号失败:', error)
-      
-      // 显示错误消息
       statusMessage.value = '账号删除失败'
       setTimeout(() => {
         statusMessage.value = ''
@@ -295,45 +375,39 @@ const deleteAccount = async (accountId: string) => {
   }
 }
 
-// 监听登录对话框
-const openLoginModal = () => {
-  localShowLoginModal.value = true
-  startLogin()
-}
-
-const closeLoginModal = () => {
-  localShowLoginModal.value = false
-  stopPolling()
-}
-
-const onImageLoad = () => {
-  console.log('二维码图片加载成功')
-  imageLoading.value = false
-  imageError.value = false
-}
-
-const onImageError = () => {
-  console.error('二维码图片加载失败')
-  imageLoading.value = false
-  imageError.value = true
-}
-
 const unbanAccount = async (accountId: string) => {
   if (confirm('确定要解封此账号吗？这将移除黑名单记录并启用账号。')) {
     try {
       const result = await invoke<string>('unban_account', { accountId })
       await loadAccounts()
       
-      // 显示成功消息
       statusMessage.value = result
       setTimeout(() => {
         statusMessage.value = ''
       }, 3000)
     } catch (error) {
       console.error('解封账号失败:', error)
-      
-      // 显示错误消息
       statusMessage.value = '解封账号失败'
+      setTimeout(() => {
+        statusMessage.value = ''
+      }, 3000)
+    }
+  }
+}
+
+const clearBlacklist = async () => {
+  if (confirm('确定要清理所有黑名单记录吗？这将启用所有被封禁的账号。')) {
+    try {
+      const result = await invoke<string>('clear_all_blacklist')
+      await loadAccounts()
+      
+      statusMessage.value = result
+      setTimeout(() => {
+        statusMessage.value = ''
+      }, 3000)
+    } catch (error) {
+      console.error('清理黑名单失败:', error)
+      statusMessage.value = '清理黑名单失败'
       setTimeout(() => {
         statusMessage.value = ''
       }, 3000)
@@ -387,28 +461,17 @@ const unbanAccount = async (accountId: string) => {
   font-weight: 500;
 }
 
-@keyframes slideIn {
-  from {
-    opacity: 0;
-    transform: translateY(-10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 .btn {
-  padding: 6px 12px;
+  padding: 8px 16px;
   border: none;
   border-radius: 6px;
   cursor: pointer;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 500;
   transition: all 0.2s ease;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .btn-primary {
@@ -422,7 +485,7 @@ const unbanAccount = async (accountId: string) => {
 
 .btn-small {
   padding: 4px 8px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .btn-danger {
@@ -432,6 +495,15 @@ const unbanAccount = async (accountId: string) => {
 
 .btn-danger:hover {
   background: #c82333;
+}
+
+.btn-secondary {
+  background: #6c757d;
+  color: white;
+}
+
+.btn-secondary:hover {
+  background: #5a6268;
 }
 
 .accounts-table {
@@ -611,90 +683,68 @@ const unbanAccount = async (accountId: string) => {
 
 .modal-body {
   padding: 24px;
+}
+
+.login-content {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 200px;
+}
+
+.qr-container {
   text-align: center;
 }
 
-.qr-code {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.qr-image-container {
+.qr-wrapper {
   position: relative;
-  width: 180px;
-  height: 180px;
-  margin: 0 auto 16px;
-  border-radius: 8px;
-  overflow: hidden;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-  background: white;
-  border: 1px solid #e9ecef;
+  display: inline-block;
+  margin-bottom: 16px;
 }
 
-.qr-code img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.image-loading,
-.image-error {
+.error-overlay {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   bottom: 0;
+  background: rgba(255, 255, 255, 0.9);
   display: flex;
-  align-items: center;
   justify-content: center;
-  background: white;
-  font-size: 12px;
-  font-weight: 500;
+  align-items: center;
+  border-radius: 8px;
 }
 
-.image-loading {
-  color: #667eea;
-}
-
-.image-error {
+.error-message {
+  font-size: 18px;
   color: #dc3545;
+  font-weight: 600;
 }
 
-.login-status {
+.login-text {
   font-size: 14px;
   color: #495057;
-  margin-bottom: 8px;
   font-weight: 500;
-  line-height: 1.4;
 }
 
 .countdown {
-  font-size: 12px;
-  color: #6c757d;
-  font-weight: 500;
-  padding: 6px 12px;
-  background: #fff3cd;
-  border-radius: 12px;
-  display: inline-block;
-  border: 1px solid #ffeaa7;
+  color: #dc3545;
+  margin-left: 4px;
 }
 
 .loading {
-  padding: 40px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
   color: #6c757d;
   font-size: 14px;
   font-weight: 500;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
 }
 
-.loading::before {
-  content: '';
-  width: 16px;
-  height: 16px;
+.spinner {
+  width: 24px;
+  height: 24px;
   border: 2px solid #e9ecef;
   border-top: 2px solid #667eea;
   border-radius: 50%;
@@ -710,7 +760,6 @@ const unbanAccount = async (accountId: string) => {
 @media (max-width: 768px) {
   .accounts-page {
     padding: 16px;
-    border-radius: 12px;
   }
   
   .accounts-header {
@@ -723,12 +772,6 @@ const unbanAccount = async (accountId: string) => {
     overflow-x: auto;
   }
   
-  .accounts-table th,
-  .accounts-table td {
-    padding: 12px 16px;
-    font-size: 13px;
-  }
-  
   .actions {
     flex-direction: column;
     gap: 6px;
@@ -738,16 +781,6 @@ const unbanAccount = async (accountId: string) => {
   .modal {
     width: 95%;
     margin: 20px;
-  }
-  
-  .modal-header,
-  .modal-body {
-    padding: 20px;
-  }
-  
-  .qr-image-container {
-    width: 180px;
-    height: 180px;
   }
 }
 </style>

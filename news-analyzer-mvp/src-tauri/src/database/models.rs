@@ -55,10 +55,17 @@ pub struct AnalysisTask {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginQRCode {
+    pub uuid: String,
+    pub scan_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoginResult {
-    pub vid: String,
-    pub token: String,
-    pub username: String,
+    pub vid: Option<String>,
+    pub token: Option<String>,
+    pub username: Option<String>,
+    pub message: Option<String>,
 }
 
 // 设置相关数据模型

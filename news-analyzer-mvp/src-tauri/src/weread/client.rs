@@ -17,9 +17,9 @@ pub struct LoginQRCode {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LoginResult {
-    pub vid: String,
-    pub token: String,
-    pub username: String,
+    pub vid: Option<String>,
+    pub token: Option<String>,
+    pub username: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -91,6 +91,7 @@ impl WeReadClient {
             
             #[derive(Deserialize)]
             struct LoginResponse {
+                message: Option<String>,
                 vid: Option<i64>,  // 改为i64，因为API返回的是数字
                 token: Option<String>,
                 username: Option<String>,
@@ -99,13 +100,15 @@ impl WeReadClient {
             let data: LoginResponse = serde_json::from_str(&response_text)
                 .map_err(|e| anyhow::anyhow!("JSON解析失败: {}, 原始数据: {}", e, response_text))?;
             
+            // 检查是否有完整的登录信息
             if data.vid.is_some() && data.token.is_some() && data.username.is_some() {
                 Ok(Some(LoginResult {
-                    vid: data.vid.unwrap().to_string(), // 转换为字符串
-                    token: data.token.unwrap(),
-                    username: data.username.unwrap(),
+                    vid: Some(data.vid.unwrap().to_string()), // 转换为字符串
+                    token: Some(data.token.unwrap()),
+                    username: Some(data.username.unwrap()),
                 }))
             } else {
+                // 如果有message字段，说明是等待状态或其他状态，继续等待
                 log::info!("登录未完成，继续等待...");
                 Ok(None)
             }

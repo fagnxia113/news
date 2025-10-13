@@ -170,8 +170,8 @@ pub async fn refresh_feed(
                 
                 page += 1;
                 
-                // 添加延迟避免请求过于频繁
-                std::thread::sleep(std::time::Duration::from_millis(500));
+                // 添加延迟避免请求过于频繁 - 增加到2秒
+                std::thread::sleep(std::time::Duration::from_millis(2000));
             }
             Err(e) => {
                 log::error!("获取第{}页文章失败: {}", page, e);

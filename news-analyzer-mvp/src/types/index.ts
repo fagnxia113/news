@@ -39,9 +39,10 @@ export interface LoginQRCode {
 }
 
 export interface LoginResult {
-  vid: string
-  token: string
-  username: string
+  vid?: string | null
+  token?: string | null
+  username?: string | null
+  message?: string | null
 }
 
 // 设置相关类型

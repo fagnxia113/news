@@ -1,6 +1,5 @@
-use crate::database::models::WeChatAccount;
+use crate::database::models::{WeChatAccount, LoginQRCode};
 use crate::state::AppState;
-use crate::weread::client::LoginQRCode;
 use tauri::State;
 use uuid::Uuid;
 use chrono::Utc;
@@ -28,22 +27,40 @@ pub async fn get_login_qrcode(state: State<'_, AppState>) -> Result<LoginQRCode,
 pub async fn check_login_status(
     uuid: String,
     state: State<'_, AppState>,
-) -> Result<Option<crate::database::models::LoginResult>, String> {
+) -> Result<crate::database::models::LoginResult, String> {
     log::info!("检查登录状态: uuid={}", uuid);
     let client = state.weread_client.lock().await;
     match client.get_login_result(&uuid).await {
         Ok(Some(result)) => {
-            log::info!("登录成功: vid={}, username={}", result.vid, result.username);
-            let login_result = crate::database::models::LoginResult {
-                vid: result.vid,
-                token: result.token,
-                username: result.username,
-            };
-            Ok(Some(login_result))
+            if let (Some(vid), Some(token), Some(username)) = (result.vid, result.token, result.username) {
+                log::info!("登录成功: vid={}, username={}", vid, username);
+                let login_result = crate::database::models::LoginResult {
+                    vid: Some(vid),
+                    token: Some(token),
+                    username: Some(username),
+                    message: None,
+                };
+                Ok(login_result)
+            } else {
+                // 这种情况不应该发生，但为了安全起见
+                log::warn!("登录结果格式异常");
+                Ok(crate::database::models::LoginResult {
+                    vid: None,
+                    token: None,
+                    username: None,
+                    message: Some("登录结果格式异常".to_string()),
+                })
+            }
         }
         Ok(None) => {
             log::info!("登录未完成，继续等待...");
-            Ok(None)
+            // 返回一个空的LoginResult，表示继续等待
+            Ok(crate::database::models::LoginResult {
+                vid: None,
+                token: None,
+                username: None,
+                message: None,
+            })
         }
         Err(e) => {
             log::error!("检查登录状态失败: {}", e);
@@ -57,13 +74,23 @@ pub async fn save_wechat_account(
     login_result: crate::database::models::LoginResult,
     state: State<'_, AppState>,
 ) -> Result<WeChatAccount, String> {
-    log::info!("保存微信账号: vid={}, username={}", login_result.vid, login_result.username);
+    // 检查是否有错误信息
+    if let Some(message) = &login_result.message {
+        return Err(format!("登录失败: {}", message));
+    }
+    
+    // 检查必要字段是否存在
+    let vid = login_result.vid.ok_or("缺少用户ID")?;
+    let token = login_result.token.ok_or("缺少访问令牌")?;
+    let username = login_result.username.ok_or("缺少用户名")?;
+    
+    log::info!("保存微信账号: vid={}, username={}", vid, username);
     
     let account = WeChatAccount {
         id: Uuid::new_v4().to_string(),
-        vid: login_result.vid,
-        token: login_result.token,
-        name: login_result.username,
+        vid,
+        token,
+        name: username,
         avatar: String::new(), // 暂时为空，后续可以获取
         status: 1,
         is_banned: false,
@@ -163,6 +190,34 @@ pub async fn unban_account(
         Err(e) => {
             log::error!("从黑名单移除账号失败: account_id={}, error={}", account_id, e);
             Err(format!("从黑名单移除账号失败: {}", e))
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn clear_all_blacklist(state: State<'_, AppState>) -> Result<String, String> {
+    log::info!("清理所有黑名单记录");
+    
+    let conn = state.db.get_connection();
+    match conn.execute("DELETE FROM account_blacklist", []) {
+        Ok(rows_affected) => {
+            log::info!("已清理 {} 条黑名单记录", rows_affected);
+            
+            // 启用所有账号
+            match conn.execute("UPDATE wechat_accounts SET status = 1", []) {
+                Ok(updated_accounts) => {
+                    log::info!("已启用 {} 个账号", updated_accounts);
+                    Ok(format!("清理完成：移除{}条黑名单记录，启用{}个账号", rows_affected, updated_accounts))
+                }
+                Err(e) => {
+                    log::error!("启用账号失败: {}", e);
+                    Err(format!("启用账号失败: {}", e))
+                }
+            }
+        }
+        Err(e) => {
+            log::error!("清理黑名单失败: {}", e);
+            Err(format!("清理黑名单失败: {}", e))
         }
     }
 }
