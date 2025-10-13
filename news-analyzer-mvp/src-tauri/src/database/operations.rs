@@ -925,4 +925,159 @@ impl Database {
         
         Ok((task_count, news_count))
     }
+    
+    // ========== 去重相关操作 ==========
+    
+    // 获取指定天数内的分析结果（用于去重检查）
+    pub fn get_analyzed_news_since(&self, days: i64) -> Result<Vec<AnalyzedNews>> {
+        let conn = self.get_connection();
+        let cutoff_time = chrono::Utc::now().timestamp() - (days * 24 * 60 * 60);
+        
+        let mut stmt = conn.prepare(
+            "SELECT id, task_id, article_id, title, content, summary, is_soft_news, 
+             industry_type, news_type, confidence, keywords, original_url, analyzed_at, created_at, updated_at
+             FROM analyzed_news WHERE created_at >= ?1 ORDER BY created_at DESC"
+        )?;
+        
+        let news_list = stmt.query_map(params![cutoff_time], |row| {
+            Ok(AnalyzedNews {
+                id: row.get(0)?,
+                task_id: row.get(1)?,
+                article_id: row.get(2)?,
+                title: row.get(3)?,
+                content: row.get(4)?,
+                summary: row.get(5)?,
+                is_soft_news: row.get(6)?,
+                industry_type: row.get(7)?,
+                news_type: row.get(8)?,
+                confidence: row.get(9)?,
+                keywords: row.get(10)?,
+                original_url: row.get(11)?,
+                analyzed_at: row.get(12)?,
+                created_at: row.get(13)?,
+                updated_at: row.get(14)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+        
+        Ok(news_list)
+    }
+    
+    // 检查是否存在完全相同的新闻
+    pub fn check_exact_duplicate(&self, title: &str, summary: &str, days: i64) -> Result<bool> {
+        let conn = self.get_connection();
+        let cutoff_time = chrono::Utc::now().timestamp() - (days * 24 * 60 * 60);
+        
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM analyzed_news 
+             WHERE title = ?1 AND summary = ?2 AND created_at >= ?3",
+            params![title, summary, cutoff_time],
+            |row| row.get(0),
+        )?;
+        
+        Ok(count > 0)
+    }
+    
+    // 检查标题相似的新闻
+    pub fn check_similar_title(&self, title: &str, similarity_threshold: f64, days: i64) -> Result<Vec<AnalyzedNews>> {
+        let conn = self.get_connection();
+        let cutoff_time = chrono::Utc::now().timestamp() - (days * 24 * 60 * 60);
+        
+        let mut stmt = conn.prepare(
+            "SELECT id, task_id, article_id, title, content, summary, is_soft_news, 
+             industry_type, news_type, confidence, keywords, original_url, analyzed_at, created_at, updated_at
+             FROM analyzed_news WHERE created_at >= ?1 ORDER BY created_at DESC"
+        )?;
+        
+        let news_list = stmt.query_map(params![cutoff_time], |row| {
+            Ok(AnalyzedNews {
+                id: row.get(0)?,
+                task_id: row.get(1)?,
+                article_id: row.get(2)?,
+                title: row.get(3)?,
+                content: row.get(4)?,
+                summary: row.get(5)?,
+                is_soft_news: row.get(6)?,
+                industry_type: row.get(7)?,
+                news_type: row.get(8)?,
+                confidence: row.get(9)?,
+                keywords: row.get(10)?,
+                original_url: row.get(11)?,
+                analyzed_at: row.get(12)?,
+                created_at: row.get(13)?,
+                updated_at: row.get(14)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+        
+        // 筛选出标题相似的新闻
+        let similar_news: Vec<AnalyzedNews> = news_list.into_iter()
+            .filter(|existing| {
+                let similarity = Self::calculate_text_similarity_db(title, &existing.title);
+                similarity >= similarity_threshold
+            })
+            .collect();
+        
+        Ok(similar_news)
+    }
+    
+    // ========== 辅助函数 ==========
+    
+    // 计算文本相似度（数据库模块版本）
+    fn calculate_text_similarity_db(text1: &str, text2: &str) -> f64 {
+        if text1.is_empty() && text2.is_empty() {
+            return 1.0;
+        }
+        if text1.is_empty() || text2.is_empty() {
+            return 0.0;
+        }
+        
+        let distance = Self::levenshtein_distance_db(text1, text2);
+        let max_len = text1.len().max(text2.len());
+        
+        if max_len == 0 {
+            return 1.0;
+        }
+        
+        1.0 - (distance as f64 / max_len as f64)
+    }
+    
+    // 计算编辑距离（数据库模块版本）
+    fn levenshtein_distance_db(s1: &str, s2: &str) -> usize {
+        let chars1: Vec<char> = s1.chars().collect();
+        let chars2: Vec<char> = s2.chars().collect();
+        let len1 = chars1.len();
+        let len2 = chars2.len();
+        
+        if len1 == 0 {
+            return len2;
+        }
+        if len2 == 0 {
+            return len1;
+        }
+        
+        let mut matrix = vec![vec![0; len2 + 1]; len1 + 1];
+        
+        // 初始化第一行和第一列
+        for i in 0..=len1 {
+            matrix[i][0] = i;
+        }
+        for j in 0..=len2 {
+            matrix[0][j] = j;
+        }
+        
+        // 填充矩阵
+        for i in 1..=len1 {
+            for j in 1..=len2 {
+                let cost = if chars1[i - 1] == chars2[j - 1] { 0 } else { 1 };
+                matrix[i][j] = *[
+                    &matrix[i - 1][j] + 1,      // 删除
+                    &matrix[i][j - 1] + 1,      // 插入
+                    &matrix[i - 1][j - 1] + cost // 替换
+                ].iter().min().unwrap();
+            }
+        }
+        
+        matrix[len1][len2]
+    }
 }

@@ -232,9 +232,23 @@ async fn run_analysis(
                         Ok(response) => {
                             log::info!("LLM分析成功，提取到 {} 条新闻", response.news_list.len());
                             
-                            // 直接保存分析结果，不进行去重
+                            // 保存分析结果，进行去重检查
                             for (index, news_item) in response.news_list.iter().enumerate() {
-                                log::info!("保存第 {} 条分析结果: {}", index + 1, news_item.title);
+                                log::info!("处理第 {} 条分析结果: {}", index + 1, news_item.title);
+                                
+                                // 检查是否为重复新闻
+                                let is_duplicate = check_news_duplicate(
+                                    db,
+                                    &news_item.title,
+                                    &news_item.summary,
+                                    &news_item.industry_type,
+                                    &news_item.news_type,
+                                ).await;
+                                
+                                if is_duplicate.unwrap_or(false) {
+                                    log::info!("跳过重复新闻: {}", news_item.title);
+                                    continue;
+                                }
                                 
                                 let analyzed_news = AnalyzedNews {
                                     id: uuid::Uuid::new_v4().to_string(),
@@ -295,8 +309,10 @@ async fn run_analysis(
             None
         )?;
         
-        // 添加延迟避免请求过于频繁
-        sleep(Duration::from_millis(1000)).await;
+        // 添加随机延迟避免请求过于频繁（大约1分钟抓取1条）
+        let delay_ms = fastrand::u64(45000..75000); // 45-75秒随机延迟
+        log::info!("等待 {} 毫秒后处理下一篇文章", delay_ms);
+        sleep(Duration::from_millis(delay_ms)).await;
     }
     
     // 完成分析任务
@@ -1497,6 +1513,157 @@ pub struct AnalysisRequest {
     pub prompt_template: String,
 }
 
+
+// 计算文本相似度（基于编辑距离的简单算法）
+fn calculate_text_similarity(text1: &str, text2: &str) -> f64 {
+    if text1.is_empty() && text2.is_empty() {
+        return 1.0;
+    }
+    if text1.is_empty() || text2.is_empty() {
+        return 0.0;
+    }
+    
+    let distance = levenshtein_distance(text1, text2);
+    let max_len = text1.len().max(text2.len());
+    
+    if max_len == 0 {
+        return 1.0;
+    }
+    
+    1.0 - (distance as f64 / max_len as f64)
+}
+
+// 计算编辑距离
+fn levenshtein_distance(s1: &str, s2: &str) -> usize {
+    let chars1: Vec<char> = s1.chars().collect();
+    let chars2: Vec<char> = s2.chars().collect();
+    let len1 = chars1.len();
+    let len2 = chars2.len();
+    
+    if len1 == 0 {
+        return len2;
+    }
+    if len2 == 0 {
+        return len1;
+    }
+    
+    let mut matrix = vec![vec![0; len2 + 1]; len1 + 1];
+    
+    // 初始化第一行和第一列
+    for i in 0..=len1 {
+        matrix[i][0] = i;
+    }
+    for j in 0..=len2 {
+        matrix[0][j] = j;
+    }
+    
+    // 填充矩阵
+    for i in 1..=len1 {
+        for j in 1..=len2 {
+            let cost = if chars1[i - 1] == chars2[j - 1] { 0 } else { 1 };
+            matrix[i][j] = *[
+                &matrix[i - 1][j] + 1,      // 删除
+                &matrix[i][j - 1] + 1,      // 插入
+                &matrix[i - 1][j - 1] + cost // 替换
+            ].iter().min().unwrap();
+        }
+    }
+    
+    matrix[len1][len2]
+}
+
+// 检查新闻是否为重复
+async fn check_news_duplicate(
+    db: &Arc<crate::database::Database>,
+    title: &str,
+    summary: &str,
+    industry_type: &str,
+    news_type: &str,
+) -> Result<bool> {
+    // 1. 检查完全重复（15天内）
+    if db.check_exact_duplicate(title, summary, 15)? {
+        log::info!("发现完全重复新闻: {}", title);
+        return Ok(true);
+    }
+    
+    // 2. 检查标题相似（15天内，相似度>0.8）
+    let similar_news = db.check_similar_title(title, 0.8, 15)?;
+    for existing in similar_news {
+        // 如果标题相似且行业类型和新闻类型也相同，认为是重复
+        if existing.industry_type == industry_type && existing.news_type == news_type {
+            log::info!("发现相似重复新闻: {} -> {}", title, existing.title);
+            return Ok(true);
+        }
+    }
+    
+    // 3. 检查是否为进展更新（保留）
+    if is_progress_update(title, summary, db)? {
+        log::info!("识别为进展更新，保留: {}", title);
+        return Ok(false);
+    }
+    
+    Ok(false)
+}
+
+// 检查是否为进展更新
+fn is_progress_update(title: &str, summary: &str, db: &Arc<crate::database::Database>) -> Result<bool> {
+    // 进展更新的关键词
+    let progress_keywords = vec![
+        "新一轮", "再次", "继续", "进一步", "最新", "更新", "进展",
+        "第二季度", "第三季度", "第四季度", "第一季度",
+        "A轮", "B轮", "C轮", "D轮", "E轮",
+        "版本2.0", "版本3.0", "版本4.0", "v2.0", "v3.0", "v4.0",
+        "后续", "跟进", "追加", "扩大", "升级"
+    ];
+    
+    // 检查标题或摘要是否包含进展关键词
+    let text = format!("{} {}", title, summary).to_lowercase();
+    for keyword in &progress_keywords {
+        if text.contains(keyword) {
+            return Ok(true);
+        }
+    }
+    
+    // 检查是否为同一公司的不同事件（通过公司名识别）
+    let companies = extract_company_names(title);
+    if !companies.is_empty() {
+        // 查找同一公司最近15天的新闻
+        let recent_news = db.get_analyzed_news_since(15)?;
+        for existing in recent_news {
+            let existing_companies = extract_company_names(&existing.title);
+            if companies.iter().any(|c| existing_companies.contains(c)) {
+                // 如果是同一公司但标题差异较大，可能是不同事件，保留
+                let similarity = calculate_text_similarity(title, &existing.title);
+                if similarity < 0.7 {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    
+    Ok(false)
+}
+
+// 提取公司名称
+fn extract_company_names(text: &str) -> Vec<String> {
+    let mut companies = Vec::new();
+    
+    // 常见的科技公司关键词
+    let tech_companies = vec![
+        "OpenAI", "Meta", "Google", "Microsoft", "Apple", "Amazon", 
+        "Tesla", "NVIDIA", "AMD", "Intel", "Samsung", "SK海力士",
+        "日立", "甲骨文", "Crusoe", "Yondr", "Vantage", "CoreWeave",
+        "腾讯", "阿里巴巴", "百度", "字节跳动", "华为", "小米"
+    ];
+    
+    for company in &tech_companies {
+        if text.contains(company) {
+            companies.push(company.to_string());
+        }
+    }
+    
+    companies
+}
 
 // 获取启用的LLM配置
 fn get_enabled_llm_config(db: &Arc<crate::database::Database>) -> Result<(String, String, String, f64, i32)> {
