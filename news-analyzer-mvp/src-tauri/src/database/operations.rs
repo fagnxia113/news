@@ -207,7 +207,15 @@ impl Database {
     // ========== 黑名单操作 ==========
     
     pub fn add_to_blacklist(&self, account_id: &str, reason: &str, banned_hours: i32) -> Result<()> {
-        let conn = self.get_connection();
+        // 使用带超时的连接，防止死锁
+        let conn = match self.get_connection_with_timeout(5000) {
+            Ok(conn) => conn,
+            Err(e) => {
+                log::error!("获取数据库连接超时: {}", e);
+                return Err(anyhow::anyhow!("数据库连接超时: {}", e));
+            }
+        };
+        
         let banned_until = chrono::Utc::now().timestamp() + (banned_hours as i64 * 3600);
         let id = uuid::Uuid::new_v4().to_string();
         

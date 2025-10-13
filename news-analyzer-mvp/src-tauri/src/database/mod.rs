@@ -2,10 +2,11 @@ pub mod models;
 pub mod operations;
 
 use rusqlite::{Connection, Result, params};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub struct Database {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
 }
 
 impl Database {
@@ -22,7 +23,7 @@ impl Database {
         Self::migrate_database(&mut conn)?;
         
         Ok(Self {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
         })
     }
     
@@ -382,5 +383,26 @@ impl Database {
     
     pub fn get_connection(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap()
+    }
+    
+    /// 带超时的数据库连接获取，防止死锁
+    pub fn get_connection_with_timeout(&self, timeout_ms: u64) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
+        use std::time::Instant;
+        
+        let start = Instant::now();
+        let timeout = Duration::from_millis(timeout_ms);
+        
+        loop {
+            match self.conn.try_lock() {
+                Ok(guard) => return Ok(guard),
+                Err(_) => {
+                    if start.elapsed() > timeout {
+                        return Err("数据库连接超时，请稍后重试".to_string());
+                    }
+                    // 短暂等待后重试
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
     }
 }

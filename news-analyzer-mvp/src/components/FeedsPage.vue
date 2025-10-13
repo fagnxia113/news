@@ -43,7 +43,7 @@
             <div class="feed-info">
               <h4>{{ feed.mp_name }}</h4>
               <div class="feed-meta">
-                <span>0篇文章</span> • 
+                <span>{{ feedArticleCounts[feed.id] || 0 }}篇文章</span> • 
                 <span>{{ formatLastUpdated(feed.updated_at) }}</span>
               </div>
             </div>
@@ -160,6 +160,31 @@
     </div>
   </div>
 
+  <!-- 刷新进度弹窗 -->
+  <div v-if="showProgressModal" class="modal-overlay">
+    <div class="modal progress-modal">
+      <div class="modal-header">
+        <div class="modal-title">🔄 正在刷新文章</div>
+      </div>
+      <div class="modal-body">
+        <div class="progress-info">
+          <div class="progress-status">{{ refreshStatus }}</div>
+          <div class="progress-details">
+            <span>进度: {{ refreshCurrent }} / {{ refreshTotal }}</span>
+            <span v-if="refreshTotal > 0">({{ Math.round(refreshProgress) }}%)</span>
+          </div>
+        </div>
+        <div class="progress-bar-container">
+          <div class="progress-bar" :style="{ width: refreshProgress + '%' }"></div>
+        </div>
+        <div class="progress-tips">
+          <div>💡 刷新可能需要几分钟时间</div>
+          <div>📱 正在获取最新文章列表...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 添加订阅源对话框 -->
   <div v-if="showAddModal" class="modal-overlay" @click="showAddModal = false">
     <div class="modal" @click.stop>
@@ -206,6 +231,13 @@ const showAddModal = ref(false)
 const wxsLink = ref('')
 const dateFilter = ref('all')
 
+// 刷新进度相关
+const showProgressModal = ref(false)
+const refreshProgress = ref(0)
+const refreshStatus = ref('')
+const refreshTotal = ref(0)
+const refreshCurrent = ref(0)
+
 const currentFeedName = computed(() => {
   if (selectedFeedId.value === 'all') {
     return '全部文章'
@@ -215,8 +247,35 @@ const currentFeedName = computed(() => {
 })
 
 const totalArticles = computed(() => {
-  return 0 // 暂时固定为0，因为WeChatFeed类型中没有article_count字段
+  return articles.value.length
 })
+
+const feedArticleCounts = ref<Record<string, number>>({})
+
+// 获取订阅源的文章数量
+const getFeedArticleCount = async (feedId: string) => {
+  try {
+    const feedArticles = await invoke<WeChatArticle[]>('get_feed_articles', { 
+      feedId: feedId,
+      limit: 1000 // 获取更多文章以准确计数
+    })
+    return feedArticles.length
+  } catch (error) {
+    console.error(`获取订阅源 ${feedId} 文章数量失败:`, error)
+    return 0
+  }
+}
+
+// 更新所有订阅源的文章数量
+const updateFeedArticleCounts = async () => {
+  const counts: Record<string, number> = {}
+  
+  for (const feed of feeds.value) {
+    counts[feed.id] = await getFeedArticleCount(feed.id)
+  }
+  
+  feedArticleCounts.value = counts
+}
 
 const filteredArticles = computed(() => {
   if (dateFilter.value === 'all') {
@@ -263,6 +322,8 @@ onMounted(() => {
 const loadFeeds = async () => {
   try {
     feeds.value = await invoke<WeChatFeed[]>('get_all_feeds')
+    // 加载完订阅源后，更新文章数量
+    await updateFeedArticleCounts()
   } catch (error) {
     console.error('加载订阅源失败:', error)
   }
@@ -344,21 +405,70 @@ const refreshAllFeeds = async () => {
   } catch (error) {
     console.error('批量刷新失败:', error)
     const errorMessage = error instanceof Error ? error.message : String(error)
-    alert(`批量刷新失败: ${errorMessage}`)
+    
+    // 检查是否是账号黑名单相关错误
+    if (errorMessage.includes('所有账号都不可用') || 
+        errorMessage.includes('账号被封禁') ||
+        errorMessage.includes('黑名单')) {
+      // 显示友好的账号状态提示
+      const userFriendlyMessage = `批量刷新失败：账号暂时不可用
+
+可能的原因：
+1. 账号被微信临时限制访问
+2. 请求过于频繁触发保护机制
+3. 账号正在冷却期
+
+建议解决方案：
+• 等待24小时后重试
+• 添加更多微信账号作为备用
+• 减少刷新频率，避免连续操作
+
+详细错误：${errorMessage}`
+      
+      alert(userFriendlyMessage)
+    } else {
+      alert(`批量刷新失败: ${errorMessage}`)
+    }
   }
 }
 
 const refreshSingleFeed = async (feedId: string) => {
+  // 显示进度弹窗
+  showProgressModal.value = true
+  refreshStatus.value = '正在初始化...'
+  refreshProgress.value = 0
+  refreshTotal.value = 1
+  refreshCurrent.value = 0
+  
   try {
     console.log('开始刷新订阅源:', feedId)
+    
+    // 获取订阅源信息用于显示
+    const feed = feeds.value.find(f => f.id === feedId)
+    const feedName = feed?.mp_name || '未知订阅源'
+    
+    refreshStatus.value = `正在刷新 ${feedName}...`
+    refreshProgress.value = 10
+    
     const newCount = await invoke<number>('refresh_feed', { feedId: feedId })
     console.log(`刷新完成，新增 ${newCount} 篇文章`)
+    
+    refreshProgress.value = 80
+    refreshStatus.value = '正在更新界面...'
     
     // 重新加载订阅源列表（更新同步时间）
     await loadFeeds()
     
     // 重新加载当前订阅源的文章列表
     await loadFeedArticles(feedId)
+    
+    refreshProgress.value = 100
+    refreshStatus.value = '刷新完成！'
+    
+    // 延迟关闭进度弹窗
+    setTimeout(() => {
+      showProgressModal.value = false
+    }, 1500)
     
     // 显示成功消息
     const statusMessage = `刷新完成，新增 ${newCount} 篇文章`
@@ -374,7 +484,37 @@ const refreshSingleFeed = async (feedId: string) => {
   } catch (error) {
     console.error('刷新失败:', error)
     const errorMessage = error instanceof Error ? error.message : String(error)
-    alert(`刷新失败: ${errorMessage}`)
+    
+    refreshStatus.value = '刷新失败'
+    refreshProgress.value = 0
+    
+    // 延迟关闭进度弹窗
+    setTimeout(() => {
+      showProgressModal.value = false
+    }, 2000)
+    
+    // 检查是否是账号黑名单相关错误
+    if (errorMessage.includes('所有账号都不可用') || 
+        errorMessage.includes('账号被封禁') ||
+        errorMessage.includes('黑名单')) {
+      // 显示友好的账号状态提示
+      const userFriendlyMessage = `账号暂时不可用，可能的原因：
+      
+1. 账号被微信临时限制访问
+2. 请求过于频繁触发保护机制
+3. 账号正在冷却期
+
+建议解决方案：
+• 等待24小时后重试
+• 添加更多微信账号作为备用
+• 减少刷新频率
+
+详细错误：${errorMessage}`
+      
+      alert(userFriendlyMessage)
+    } else {
+      alert(`刷新失败: ${errorMessage}`)
+    }
   }
 }
 
@@ -1001,5 +1141,60 @@ const debugDatabase = async () => {
 
 .modal-body {
   padding: 24px;
+}
+
+/* 进度弹窗样式 */
+.progress-modal {
+  width: 450px;
+}
+
+.progress-info {
+  margin-bottom: 20px;
+}
+
+.progress-status {
+  font-size: 16px;
+  font-weight: 600;
+  color: #333;
+  margin-bottom: 8px;
+}
+
+.progress-details {
+  font-size: 14px;
+  color: #666;
+  display: flex;
+  gap: 12px;
+}
+
+.progress-bar-container {
+  width: 100%;
+  height: 8px;
+  background: #f0f0f0;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 20px;
+}
+
+.progress-bar {
+  height: 100%;
+  background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+  border-radius: 4px;
+  transition: width 0.3s ease;
+}
+
+.progress-tips {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  background: #f8f9fa;
+  border-radius: 8px;
+  border-left: 4px solid #667eea;
+}
+
+.progress-tips div {
+  font-size: 13px;
+  color: #666;
+  line-height: 1.4;
 }
 </style>

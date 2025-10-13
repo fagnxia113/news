@@ -36,8 +36,22 @@ fn main() {
     
     log::info!("应用启动中...");
     
+    // 获取应用数据目录
+    let app_data_dir = std::env::current_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+        .join("data");
+    
+    // 确保数据目录存在
+    std::fs::create_dir_all(&app_data_dir).unwrap_or_else(|e| {
+        log::error!("Failed to create app data directory: {}", e);
+        eprintln!("Failed to create app data directory: {}", e);
+    });
+    
+    let db_path = app_data_dir.join("news_analyzer.db").to_string_lossy().to_string();
+    log::info!("数据库路径: {}", db_path);
+    
     // 初始化应用状态
-    let app_state = match AppState::new("../data/news_analyzer.db") {
+    let app_state = match AppState::new(&db_path) {
         Ok(state) => {
             log::info!("应用状态初始化成功");
             state
@@ -53,6 +67,7 @@ fn main() {
     
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_fs::init())
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             // 账号管理

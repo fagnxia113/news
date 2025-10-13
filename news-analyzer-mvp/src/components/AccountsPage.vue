@@ -288,11 +288,12 @@ const stopPolling = () => {
 }
 
 const startCountdown = () => {
+  countdown.value = 60
   countdownTimer = setInterval(() => {
     countdown.value--
     if (countdown.value <= 0) {
       stopPolling()
-      loginResult.value = { message: '二维码已过期' }
+      loginResult.value = { message: '二维码已过期，请重新获取' }
     }
   }, 1000)
 }

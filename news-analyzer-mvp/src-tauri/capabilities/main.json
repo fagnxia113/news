@@ -4,6 +4,8 @@
   "windows": ["main"],
   "permissions": [
     "shell:allow-open",
-    "shell:default"
+    "shell:default",
+    "core:webview:default",
+    "core:window:default"
   ]
 }
