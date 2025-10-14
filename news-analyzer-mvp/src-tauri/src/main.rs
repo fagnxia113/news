@@ -36,10 +36,9 @@ fn main() {
     
     log::info!("应用启动中...");
     
-    // 获取应用数据目录
-    let app_data_dir = std::env::current_dir()
-        .unwrap_or_else(|_| std::path::PathBuf::from("."))
-        .join("data");
+    // 获取应用数据目录 - 使用系统临时目录避免触发文件监听
+    let app_data_dir = std::env::temp_dir()
+        .join("news-analyzer-mvp");
     
     // 确保数据目录存在
     std::fs::create_dir_all(&app_data_dir).unwrap_or_else(|e| {
@@ -68,6 +67,7 @@ fn main() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             // 账号管理

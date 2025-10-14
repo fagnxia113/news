@@ -13,12 +13,13 @@
         <button class="btn btn-secondary" @click="toggleSelectAll">
           {{ allSelected ? '取消全选' : '全选' }}
         </button>
-        <button 
-          class="btn btn-primary" 
-          @click="startAnalysis" 
+        <button
+          class="btn btn-primary"
+          @click="startAnalysis"
           :disabled="selectedArticles.length === 0 || analyzing"
         >
-          {{ analyzing ? '分析中...' : `开始分析 (${selectedArticles.length})` }}
+          <span v-if="analyzing" class="loading-spinner"></span>
+          {{ getAnalysisButtonText() }}
         </button>
         <button class="btn btn-primary" @click="testClick">🧪 测试点击</button>
       </div>
@@ -98,11 +99,11 @@ const loadArticles = async () => {
     if (selectedFeedId.value) {
       articles.value = await invoke<WeChatArticle[]>('get_feed_articles', {
         feedId: selectedFeedId.value,
-        limit: 100
+        limit: null
       })
     } else {
       articles.value = await invoke<WeChatArticle[]>('get_all_articles', {
-        limit: 100
+        limit: null
       })
     }
   } catch (error) {
@@ -175,35 +176,133 @@ const toggleArticleSelection = (articleId: string) => {
 
 const startAnalysis = async () => {
   if (selectedArticles.value.length === 0) {
-    alert('请先选择要分析的文章')
+    showNotification('请先选择要分析的文章', 'warning')
     return
   }
 
   try {
     analyzing.value = true
-    
+
+    // 显示开始分析的消息
+    showSuccess(`开始分析 ${selectedArticles.value.length} 篇文章，请在分析结果页面查看进度...`)
+
     // 获取默认提示词模板
     const defaultTemplate = await invoke<any>('get_default_prompt_template')
     if (!defaultTemplate) {
-      alert('请先在设置页面配置提示词模板')
+      showError('请先在设置页面配置提示词模板')
       return
     }
-    
+
     // 调用后端分析API（使用新的参数格式）
     const taskId = await invoke<string>('start_analysis', {
       articleIds: selectedArticles.value
     })
-    
-    alert(`分析任务已启动，任务ID: ${taskId}`)
-    
-    // 这里可以添加进度监控逻辑
-    console.log('分析任务已启动:', taskId)
-    
+
+    if (taskId) {
+      console.log('分析任务已启动:', taskId)
+
+      // 显示详细的分析开始信息
+      showAnalysisProgressInfo(selectedArticles.value.length, taskId)
+
+      // 延迟跳转到分析结果页面，让用户看到提示信息
+      setTimeout(() => {
+        // 触发页面切换事件，让父组件跳转到分析结果页面
+        const event = new CustomEvent('switchToAnalysis', {
+          detail: { taskId, articlesCount: selectedArticles.value.length }
+        })
+        window.dispatchEvent(event)
+      }, 1500) // 1.5秒后跳转
+
+    } else {
+      showError('启动分析失败：未能获取任务ID')
+    }
+
   } catch (error) {
     console.error('启动分析失败:', error)
-    alert('启动分析失败: ' + error)
+    showError(`启动分析失败: ${error}`)
   } finally {
-    analyzing.value = false
+    // 延迟重置分析状态，给用户时间看到进度提示
+    setTimeout(() => {
+      analyzing.value = false
+    }, 2000)
+  }
+}
+
+// 显示分析进度信息
+const showAnalysisProgressInfo = (articleCount: number, taskId: string) => {
+  const message = `
+📊 分析任务已启动！
+
+• 任务ID: ${taskId.slice(0, 8)}...
+• 文章数量: ${articleCount} 篇
+• 预计时间: ${articleCount * 1} 分钟
+• 状态: 正在初始化...
+
+即将跳转到分析结果页面查看实时进度
+  `.trim()
+
+  // 如果支持自定义通知，使用详细通知
+  if (window.app && window.app.$notify) {
+    window.app.$notify.success(message, { timeout: 5000 })
+  } else {
+    alert(message)
+  }
+}
+
+// 获取分析按钮文本
+const getAnalysisButtonText = () => {
+  if (analyzing.value) {
+    return '正在启动分析...'
+  } else if (selectedArticles.value.length === 0) {
+    return '请先选择文章'
+  } else {
+    return `开始分析 (${selectedArticles.value.length})`
+  }
+}
+
+// 显示成功消息
+const showSuccess = (message: string) => {
+  try {
+    // 尝试使用 Vue 通知（如果存在），否则使用 alert
+    if (window.app && window.app.$notify) {
+      window.app.$notify.success(message)
+    } else {
+      // 使用 alert 作为备用方案，但添加 try-catch 防止页面崩溃
+        alert(message)
+    }
+  } catch (e) {
+      console.error('显示通知失败:', e)
+    }
+  }
+}
+
+// 显示错误消息
+const showError = (message: string) => {
+  try {
+    // 尝试使用 Vue 通知（如果存在），否则使用 alert
+    if (window.app && window.app.$notify) {
+      window.app.$notify.error(message)
+    } else {
+      // 使用 alert 作为备用方案，但添加 try-catch 防止页面崩溃
+      alert(message)
+    }
+  } catch (e) {
+    console.error('显示错误消息失败:', e)
+  }
+}
+
+// 显示警告消息
+const showNotification = (message: string, type: 'info' | 'warning' | 'error' | 'success' = 'info') => {
+  try {
+    // 尝试使用 Vue 通知（如果存在），否则使用 alert
+    if (window.app && window.app.$notify) {
+      window.app.$notify[type](message)
+    } else {
+      // 使用 alert 作为备用方案，但添加 try-catch 防止页面崩溃
+      alert(message)
+    }
+  } catch (e) {
+    console.error('显示通知失败:', e)
   }
 }
 
@@ -477,30 +576,58 @@ const formatTime = (timestamp: number) => {
     padding: 16px;
     border-radius: 12px;
   }
-  
+
   .articles-header {
     flex-direction: column;
     gap: 16px;
     align-items: stretch;
   }
-  
+
   .articles-actions {
     justify-content: center;
   }
-  
+
   .article-item {
     flex-direction: column;
     gap: 12px;
   }
-  
+
   .article-cover {
     width: 100%;
     height: 200px;
   }
-  
+
   .article-checkbox {
     margin-right: 0;
     margin-top: 0;
   }
+}
+
+/* Loading spinner animation */
+.loading-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid transparent;
+  border-top: 2px solid currentColor;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin-right: 6px;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* Enhanced analyzing button state */
+.btn-primary:disabled {
+  background: #6c757d;
+  cursor: not-allowed;
+  position: relative;
+}
+
+.btn-primary:disabled .loading-spinner {
+  animation: spin 1s linear infinite;
 }
 </style>

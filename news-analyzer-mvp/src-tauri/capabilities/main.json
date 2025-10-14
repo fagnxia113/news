@@ -6,6 +6,8 @@
     "shell:allow-open",
     "shell:default",
     "core:webview:default",
-    "core:window:default"
+    "core:window:default",
+    "dialog:allow-save",
+    "fs:allow-write-text-file"
   ]
 }

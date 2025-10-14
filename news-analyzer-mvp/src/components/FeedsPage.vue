@@ -66,12 +66,14 @@
               <option value="month">最近30天</option>
             </select>
           </div>
-          <button 
-            class="btn btn-secondary btn-small" 
+          <button
+            class="btn btn-secondary btn-small"
             @click="refreshCurrentFeed"
+            :disabled="refreshing"
             :title="selectedFeedId === 'all' ? '刷新所有订阅源' : '刷新当前订阅源'"
           >
-            🔄 {{ selectedFeedId === 'all' ? '刷新全部' : '刷新' }}
+            <span v-if="refreshing" class="refresh-spinner"></span>
+            🔄 {{ refreshing ? (selectedFeedId === 'all' ? '批量刷新中...' : '刷新中...') : (selectedFeedId === 'all' ? '刷新全部' : '刷新') }}
           </button>
         </div>
       </div>
@@ -179,7 +181,9 @@
         </div>
         <div class="progress-tips">
           <div>💡 刷新可能需要几分钟时间</div>
-          <div>📱 正在获取最新文章列表...</div>
+          <div v-if="selectedFeedId === 'all'">📱 正在获取所有订阅源的最新文章...</div>
+          <div v-else>📱 正在获取当前订阅源的最新文章...</div>
+          <div v-if="refreshTotal > 0">⏱️ 预计剩余时间: {{ Math.ceil((refreshTotal - refreshCurrent) * 30) }}秒</div>
         </div>
       </div>
     </div>
@@ -237,6 +241,7 @@ const refreshProgress = ref(0)
 const refreshStatus = ref('')
 const refreshTotal = ref(0)
 const refreshCurrent = ref(0)
+const refreshing = ref(false)
 
 const currentFeedName = computed(() => {
   if (selectedFeedId.value === 'all') {
@@ -282,29 +287,45 @@ const filteredArticles = computed(() => {
     return articles.value
   }
   
+  // 使用北京时间 (UTC+8)
   const now = new Date()
+  const beijingNow = new Date(now.getTime() + (8 * 60 * 60 * 1000))
+  
   let startDate: Date
+  let endDate: Date
   
   switch (dateFilter.value) {
     case 'today':
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
+      // 北京时间的今天 00:00:00 到 23:59:59
+      startDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate(), 0, 0, 0)
+      endDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate(), 23, 59, 59)
       break
     case 'yesterday':
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0)
+      // 北京时间的昨天 00:00:00 到 23:59:59
+      startDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate() - 1, 0, 0, 0)
+      endDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate() - 1, 23, 59, 59)
       break
     case 'week':
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7, 0, 0, 0)
+      // 最近7天（从今天往前算）
+      startDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate() - 6, 0, 0, 0)
+      endDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate(), 23, 59, 59)
       break
     case 'month':
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30, 0, 0, 0)
+      // 最近30天（从今天往前算）
+      startDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate() - 29, 0, 0, 0)
+      endDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate(), 23, 59, 59)
       break
     default:
       return articles.value
   }
   
+  // 转换回UTC时间进行比较（因为数据库存储的是UTC时间戳）
+  const startUTC = new Date(startDate.getTime() - (8 * 60 * 60 * 1000))
+  const endUTC = new Date(endDate.getTime() - (8 * 60 * 60 * 1000))
+  
   return articles.value.filter(article => {
     const articleDate = new Date(article.publish_time * 1000)
-    return articleDate >= startDate
+    return articleDate >= startUTC && articleDate <= endUTC
   })
 })
 
@@ -378,23 +399,51 @@ const refreshAllFeeds = async () => {
     alert('暂无订阅源可刷新')
     return
   }
-  
+
+  // 设置刷新状态
+  refreshing.value = true
+
   try {
     console.log('开始批量刷新所有订阅源，共', feeds.value.length, '个')
-    
+
+    // 显示进度弹窗
+    showProgressModal.value = true
+    refreshStatus.value = '正在准备刷新订阅源...'
+    refreshProgress.value = 0
+    refreshTotal.value = feeds.value.length
+    refreshCurrent.value = 0
+
+    // 延迟显示进度弹窗，确保UI更新
+    await new Promise(resolve => setTimeout(resolve, 100))
+
+    refreshStatus.value = `正在刷新 0 / ${feeds.value.length} 个订阅源...`
+
     // 使用新的批量刷新命令
     const result = await invoke<string>('refresh_all_feeds')
     console.log('批量刷新结果:', result)
-    
+
+    // 更新进度
+    refreshProgress.value = 80
+    refreshStatus.value = '正在更新界面...'
+    refreshCurrent.value = feeds.value.length
+
     // 重新加载订阅源列表（更新同步时间）
     await loadFeeds()
-    
+
     // 重新加载文章列表
     await loadAllArticles()
-    
+
+    refreshProgress.value = 100
+    refreshStatus.value = '批量刷新完成！'
+
+    // 延迟关闭进度弹窗
+    setTimeout(() => {
+      showProgressModal.value = false
+    }, 2000)
+
     // 显示结果
-    alert(result)
-    
+    console.log('批量刷新成功:', result)
+
     // 使用浏览器通知
     if ('Notification' in window) {
       new Notification('批量刷新完成', {
@@ -405,75 +454,96 @@ const refreshAllFeeds = async () => {
   } catch (error) {
     console.error('批量刷新失败:', error)
     const errorMessage = error instanceof Error ? error.message : String(error)
-    
+
+    refreshStatus.value = '批量刷新失败'
+    refreshProgress.value = 0
+
+    // 延迟关闭进度弹窗
+    setTimeout(() => {
+      showProgressModal.value = false
+    }, 3000)
+
     // 检查是否是账号黑名单相关错误
-    if (errorMessage.includes('所有账号都不可用') || 
+    if (errorMessage.includes('所有账号都不可用') ||
         errorMessage.includes('账号被封禁') ||
-        errorMessage.includes('黑名单')) {
+        errorMessage.includes('黑名单') ||
+        errorMessage.includes('WeReadError400')) {
       // 显示友好的账号状态提示
-      const userFriendlyMessage = `批量刷新失败：账号暂时不可用
+      const userFriendlyMessage = `⚠️ 账号暂时不可用
 
-可能的原因：
-1. 账号被微信临时限制访问
-2. 请求过于频繁触发保护机制
-3. 账号正在冷却期
+检测到账号可能被微信临时限制访问，这是正常现象。
 
-建议解决方案：
-• 等待24小时后重试
+📱 可能原因：
+• 账号请求过于频繁触发保护机制
+• 微信对第三方接口访问限制
+• 账号正在冷却期
+
+🔧 解决方案：
+• 等待24小时后自动解除限制
 • 添加更多微信账号作为备用
 • 减少刷新频率，避免连续操作
 
+💡 小贴士：
+• 建议添加2-3个微信账号轮换使用
+• 每个账号每天刷新1-2次为佳
+• 账号会在24小时后自动恢复可用
+
 详细错误：${errorMessage}`
-      
+
       alert(userFriendlyMessage)
     } else {
       alert(`批量刷新失败: ${errorMessage}`)
     }
+  } finally {
+    refreshing.value = false
   }
 }
 
 const refreshSingleFeed = async (feedId: string) => {
+  // 设置刷新状态
+  refreshing.value = true
+
   // 显示进度弹窗
   showProgressModal.value = true
   refreshStatus.value = '正在初始化...'
   refreshProgress.value = 0
   refreshTotal.value = 1
   refreshCurrent.value = 0
-  
+
   try {
     console.log('开始刷新订阅源:', feedId)
-    
+
     // 获取订阅源信息用于显示
     const feed = feeds.value.find(f => f.id === feedId)
     const feedName = feed?.mp_name || '未知订阅源'
-    
+
     refreshStatus.value = `正在刷新 ${feedName}...`
     refreshProgress.value = 10
-    
+
     const newCount = await invoke<number>('refresh_feed', { feedId: feedId })
     console.log(`刷新完成，新增 ${newCount} 篇文章`)
-    
+
     refreshProgress.value = 80
     refreshStatus.value = '正在更新界面...'
-    
+
     // 重新加载订阅源列表（更新同步时间）
     await loadFeeds()
-    
+
     // 重新加载当前订阅源的文章列表
     await loadFeedArticles(feedId)
-    
+
     refreshProgress.value = 100
     refreshStatus.value = '刷新完成！'
-    
+
     // 延迟关闭进度弹窗
     setTimeout(() => {
       showProgressModal.value = false
     }, 1500)
-    
+
     // 显示成功消息
     const statusMessage = `刷新完成，新增 ${newCount} 篇文章`
     console.log(statusMessage)
-    
+
     // 使用浏览器通知
     if (newCount > 0 && 'Notification' in window) {
       new Notification('刷新成功', {
@@ -484,37 +554,48 @@ const refreshSingleFeed = async (feedId: string) => {
   } catch (error) {
     console.error('刷新失败:', error)
     const errorMessage = error instanceof Error ? error.message : String(error)
-    
+
     refreshStatus.value = '刷新失败'
     refreshProgress.value = 0
-    
+
     // 延迟关闭进度弹窗
     setTimeout(() => {
       showProgressModal.value = false
     }, 2000)
-    
-    // 检查是否是账号黑名单相关错误
-    if (errorMessage.includes('所有账号都不可用') || 
-        errorMessage.includes('账号被封禁') ||
-        errorMessage.includes('黑名单')) {
-      // 显示友好的账号状态提示
-      const userFriendlyMessage = `账号暂时不可用，可能的原因：
-      
-1. 账号被微信临时限制访问
-2. 请求过于频繁触发保护机制
-3. 账号正在冷却期
 
-建议解决方案：
-• 等待24小时后重试
+    // 检查是否是账号黑名单相关错误
+    if (errorMessage.includes('所有账号都不可用') ||
+        errorMessage.includes('账号被封禁') ||
+        errorMessage.includes('黑名单') ||
+        errorMessage.includes('WeReadError400')) {
+      // 显示友好的账号状态提示
+      const userFriendlyMessage = `⚠️ 账号暂时不可用
+
+检测到账号可能被微信临时限制访问，这是正常现象。
+
+📱 可能原因：
+• 账号请求过于频繁触发保护机制
+• 微信对第三方接口访问限制
+• 账号正在冷却期
+
+🔧 解决方案：
+• 等待24小时后自动解除限制
 • 添加更多微信账号作为备用
-• 减少刷新频率
+• 减少刷新频率，避免连续操作
+
+💡 小贴士：
+• 建议添加2-3个微信账号轮换使用
+• 每个账号每天刷新1-2次为佳
+• 账号会在24小时后自动恢复可用
 
 详细错误：${errorMessage}`
-      
+
       alert(userFriendlyMessage)
     } else {
       alert(`刷新失败: ${errorMessage}`)
     }
+  } finally {
+    refreshing.value = false
   }
 }
 
@@ -678,7 +759,18 @@ const formatLastUpdated = (lastUpdated: string | null) => {
 }
 
 const formatTime = (timestamp: number) => {
-  return new Date(timestamp * 1000).toLocaleString('zh-CN')
+  // 转换为北京时间显示
+  const utcDate = new Date(timestamp * 1000)
+  const beijingDate = new Date(utcDate.getTime() + (8 * 60 * 60 * 1000))
+  return beijingDate.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  })
 }
 
 const openArticle = async (article: WeChatArticle) => {
@@ -1196,5 +1288,32 @@ const debugDatabase = async () => {
   font-size: 13px;
   color: #666;
   line-height: 1.4;
+}
+
+/* 刷新按钮动画 */
+.refresh-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid transparent;
+  border-top: 2px solid currentColor;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin-right: 6px;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.btn-secondary:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+  position: relative;
+}
+
+.btn-secondary:disabled .refresh-spinner {
+  animation: spin 1s linear infinite;
 }
 </style>

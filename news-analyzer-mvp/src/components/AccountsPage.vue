@@ -121,6 +121,7 @@ let countdownTimer: NodeJS.Timeout | null = null
 
 // 使用真正的二维码库生成二维码
 const generateQRCode = async (text: string, canvas: HTMLCanvasElement) => {
+  console.log('generateQRCode 被调用，text:', text, 'canvas:', canvas)
   try {
     await QRCode.toCanvas(canvas, text, {
       width: 150,
@@ -130,6 +131,7 @@ const generateQRCode = async (text: string, canvas: HTMLCanvasElement) => {
         light: '#ffffff'
       }
     })
+    console.log('二维码生成成功')
   } catch (error) {
     console.error('生成二维码失败:', error)
     // 如果生成失败，显示错误信息
@@ -207,20 +209,33 @@ const startLogin = async () => {
     startPolling()
     startCountdown()
     
-    // 直接在这里生成二维码，不依赖watch
+    // 等待DOM更新，多次尝试确保canvas元素准备好
     await nextTick()
-    setTimeout(async () => {
-      console.log('准备生成二维码, qrCanvas.value:', qrCanvas.value, 'loginData.value:', loginData.value)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    await nextTick()
+    
+    // 尝试多次生成二维码
+    for (let i = 0; i < 5; i++) {
+      console.log(`第${i + 1}次尝试生成二维码, qrCanvas.value:`, qrCanvas.value, 'loginData.value:', loginData.value)
       if (qrCanvas.value && loginData.value) {
         console.log('开始生成二维码，URL:', loginData.value.scan_url)
-        await generateQRCode(loginData.value.scan_url, qrCanvas.value)
-        console.log('二维码生成完成')
+        try {
+          await generateQRCode(loginData.value.scan_url, qrCanvas.value)
+          console.log('二维码生成完成')
+          break
+        } catch (error) {
+          console.error(`第${i + 1}次生成二维码失败:`, error)
+          if (i === 4) throw error
+        }
       } else {
-        console.error('无法生成二维码 - canvas或数据为空')
+        console.error(`第${i + 1}次无法生成二维码 - canvas或数据为空`)
         console.error('qrCanvas.value:', qrCanvas.value)
         console.error('loginData.value:', loginData.value)
+        if (i < 4) {
+          await new Promise(resolve => setTimeout(resolve, 200))
+        }
       }
-    }, 200)
+    }
   } catch (error) {
     console.error('获取二维码失败:', error)
     statusMessage.value = '获取二维码失败'

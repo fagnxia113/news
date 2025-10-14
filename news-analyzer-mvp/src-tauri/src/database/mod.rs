@@ -2,28 +2,31 @@ pub mod models;
 pub mod operations;
 
 use rusqlite::{Connection, Result, params};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 pub struct Database {
-    conn: Arc<Mutex<Connection>>,
+    conn: Mutex<Connection>,
 }
 
 impl Database {
     pub fn new(db_path: &str) -> Result<Self> {
         let mut conn = Connection::open(db_path)?;
         
-        // 启用外键约束
-        conn.execute("PRAGMA foreign_keys = ON", [])?;
+        // 启用外键约束 - 使用 query_row 而不是 execute
+        let _: String = conn.query_row("PRAGMA foreign_keys = ON", [], |row| row.get(0)).unwrap_or_default();
         
         // 执行初始化脚本
         conn.execute_batch(include_str!("../sql/schema.sql"))?;
+        
+        // 使用DELETE模式而不是WAL模式，避免临时文件问题 - 使用 query_row 而不是 execute
+        let _: String = conn.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0)).unwrap_or_default();
         
         // 检查并添加缺失的字段（用于数据库迁移）
         Self::migrate_database(&mut conn)?;
         
         Ok(Self {
-            conn: Arc::new(Mutex::new(conn)),
+            conn: Mutex::new(conn),
         })
     }
     
@@ -335,8 +338,12 @@ impl Database {
     
     /// 初始化默认数据
     fn init_default_data(conn: &mut Connection) -> Result<()> {
-        // 检查是否已有行业类型数据
-        let industry_count: i64 = conn.query_row("SELECT COUNT(*) FROM industry_types", [], |row| row.get(0)).unwrap_or(0);
+        // 检查 industry_types 表是否存在并有数据
+        let industry_count: i64 = {
+            let mut stmt = conn.prepare("SELECT COUNT(*) FROM industry_types")?;
+            stmt.query_row([], |row| row.get(0)).unwrap_or(0)
+        };
+        
         if industry_count == 0 {
             log::info!("初始化默认行业类型数据");
             let default_industries = vec![
@@ -354,8 +361,12 @@ impl Database {
             }
         }
         
-        // 检查是否已有新闻类型数据
-        let news_count: i64 = conn.query_row("SELECT COUNT(*) FROM news_types", [], |row| row.get(0)).unwrap_or(0);
+        // 检查 news_types 表是否存在并有数据
+        let news_count: i64 = {
+            let mut stmt = conn.prepare("SELECT COUNT(*) FROM news_types")?;
+            stmt.query_row([], |row| row.get(0)).unwrap_or(0)
+        };
+        
         if news_count == 0 {
             log::info!("初始化默认新闻类型数据");
             let default_news_types = vec![
@@ -386,7 +397,7 @@ impl Database {
     }
     
     /// 带超时的数据库连接获取，防止死锁
-    pub fn get_connection_with_timeout(&self, timeout_ms: u64) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
+    pub fn get_connection_with_timeout(&self, timeout_ms: u64) -> Result<std::sync::MutexGuard<'_, Connection>> {
         use std::time::Instant;
         
         let start = Instant::now();
@@ -397,7 +408,10 @@ impl Database {
                 Ok(guard) => return Ok(guard),
                 Err(_) => {
                     if start.elapsed() > timeout {
-                        return Err("数据库连接超时，请稍后重试".to_string());
+                        return Err(rusqlite::Error::SqliteFailure(
+                            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                            Some("数据库连接超时，请稍后重试".to_string())
+                        ));
                     }
                     // 短暂等待后重试
                     std::thread::sleep(Duration::from_millis(10));

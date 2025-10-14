@@ -23,6 +23,10 @@
           <span class="btn-icon">🔄</span>
           刷新结果
         </button>
+        <button class="btn btn-secondary" @click="showExportModal = true" :disabled="filteredNews.length === 0">
+          <span class="btn-icon">📤</span>
+          导出结果
+        </button>
         <button class="btn btn-primary" @click="toggleSelectAll" :disabled="analyzedNews.length === 0">
           <span class="btn-icon">{{ allSelected ? '☑️' : '⬜' }}</span>
           {{ allSelected ? '取消全选' : '全选' }}
@@ -49,32 +53,6 @@
       </div>
       <div class="filter-row">
         <div class="filter-group">
-          <label class="filter-label">置信度范围</label>
-          <div class="confidence-range">
-            <input 
-              type="number" 
-              v-model.number="filters.minConfidence" 
-              min="0" 
-              max="100" 
-              step="5"
-              placeholder="最小"
-              class="confidence-input"
-            />
-            <span class="range-separator">-</span>
-            <input 
-              type="number" 
-              v-model.number="filters.maxConfidence" 
-              min="0" 
-              max="100" 
-              step="5"
-              placeholder="最大"
-              class="confidence-input"
-            />
-            <span class="confidence-unit">%</span>
-          </div>
-        </div>
-        
-        <div class="filter-group">
           <label class="filter-label">行业类型</label>
           <select v-model="filters.industryType" class="filter-select">
             <option value="">全部行业</option>
@@ -83,7 +61,7 @@
             </option>
           </select>
         </div>
-        
+
         <div class="filter-group">
           <label class="filter-label">新闻类型</label>
           <select v-model="filters.newsType" class="filter-select">
@@ -93,12 +71,12 @@
             </option>
           </select>
         </div>
-        
+
         <div class="filter-group">
           <label class="filter-label">分析日期</label>
-          <input 
-            type="date" 
-            v-model="filters.analyzeDate" 
+          <input
+            type="date"
+            v-model="filters.analyzeDate"
             class="filter-date"
           />
         </div>
@@ -149,67 +127,140 @@
         </button>
       </div>
 
-      <div v-else class="results-grid">
-        <div v-for="news in filteredNews" :key="news.id" class="result-card" :class="{ 'selected': selectedNews.includes(news.id) }">
-          <div class="card-header">
-            <div class="card-checkbox">
-              <input 
-                type="checkbox" 
-                :checked="selectedNews.includes(news.id)"
-                @change="toggleNewsSelection(news.id)"
-                class="news-checkbox"
-              />
-            </div>
-            <div class="card-title">
-              <h3>
+      <div v-else class="results-list">
+        <div v-for="news in filteredNews" :key="news.id" class="result-item" :class="{ 'selected': selectedNews.includes(news.id) }">
+          <div class="item-checkbox">
+            <input
+              type="checkbox"
+              :checked="selectedNews.includes(news.id)"
+              @change="toggleNewsSelection(news.id)"
+              class="news-checkbox"
+            />
+          </div>
+
+          <div class="item-content">
+            <div class="item-header">
+              <h3 class="item-title">
                 <a :href="news.original_url" target="_blank" class="title-link">{{ news.title }}</a>
               </h3>
-            </div>
-            <div class="card-confidence">
-              <div class="confidence-value">{{ (news.confidence * 100).toFixed(1) }}%</div>
-              <div class="confidence-label">置信度</div>
-            </div>
-          </div>
-          
-          <div class="card-tags">
-            <div class="tag-group">
-              <span class="tag-label">行业:</span>
-              <div class="tag-list">
-                <span v-for="tag in news.industry_type.split(',')" :key="tag" class="tag industry-tag">
-                  {{ tag.trim() }}
-                </span>
+              <div class="item-time">
+                <span class="time-icon">🕒</span>
+                {{ formatTime(news.analyzed_at) }}
               </div>
             </div>
-            <div class="tag-group">
-              <span class="tag-label">类型:</span>
-              <div class="tag-list">
-                <span v-for="tag in news.news_type.split(',')" :key="tag" class="tag news-tag">
-                  {{ tag.trim() }}
-                </span>
+
+            <div class="item-tags">
+              <div class="tag-group">
+                <span class="tag-label">行业:</span>
+                <div class="tag-list">
+                  <span v-for="tag in news.industry_type.split(',')" :key="tag" class="tag industry-tag">
+                    {{ tag.trim() }}
+                  </span>
+                </div>
+              </div>
+              <div class="tag-group">
+                <span class="tag-label">类型:</span>
+                <div class="tag-list">
+                  <span v-for="tag in news.news_type.split(',')" :key="tag" class="tag news-tag">
+                    {{ tag.trim() }}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
-          
-          <div class="card-summary">
-            <div class="summary-header">
-              <span class="summary-icon">📝</span>
-              <span class="summary-title">内容摘要</span>
-            </div>
-            <p class="summary-text">{{ news.summary }}</p>
-          </div>
-          
-          <div class="card-footer">
-            <div class="card-time">
-              <span class="time-icon">🕒</span>
-              {{ formatTime(news.analyzed_at) }}
-            </div>
-            <div class="card-actions">
-              <a :href="news.original_url" target="_blank" class="action-btn">
-                <span class="action-icon">🔗</span>
-                查看原文
-              </a>
+
+            <div class="item-summary">
+              <p class="summary-text">{{ news.summary }}</p>
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 导出模态框 -->
+    <div v-if="showExportModal" class="modal-overlay" @click="closeExportModal">
+      <div class="modal-content" @click.stop>
+        <div class="modal-header">
+          <h3 class="modal-title">📤 导出分析结果</h3>
+          <button class="close-btn" @click="closeExportModal">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <div class="export-options">
+            <div class="option-group">
+              <label class="option-label">导出范围:</label>
+              <div class="radio-group">
+                <label class="radio-option">
+                  <input type="radio" v-model="exportOptions.scope" value="all" />
+                  <span>所有结果 ({{ filteredNews.length }} 条)</span>
+                </label>
+                <label class="radio-option">
+                  <input type="radio" v-model="exportOptions.scope" value="selected" :disabled="selectedNews.length === 0" />
+                  <span>选中结果 ({{ selectedNews.length }} 条)</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="option-group">
+              <label class="option-label">导出格式:</label>
+              <div class="radio-group">
+                <label class="radio-option">
+                  <input type="radio" v-model="exportOptions.format" value="markdown" />
+                  <span>Markdown (.md)</span>
+                </label>
+                <label class="radio-option">
+                  <input type="radio" v-model="exportOptions.format" value="clipboard" />
+                  <span>复制到剪切板</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="option-group">
+              <label class="option-label">包含字段:</label>
+              <div class="checkbox-group">
+                <label class="checkbox-option">
+                  <input type="checkbox" v-model="exportOptions.includeTitle" />
+                  <span>标题</span>
+                </label>
+                <label class="checkbox-option">
+                  <input type="checkbox" v-model="exportOptions.includeURL" />
+                  <span>原文链接</span>
+                </label>
+                <label class="checkbox-option">
+                  <input type="checkbox" v-model="exportOptions.includeIndustry" />
+                  <span>行业类型</span>
+                </label>
+                <label class="checkbox-option">
+                  <input type="checkbox" v-model="exportOptions.includeNewsType" />
+                  <span>新闻类型</span>
+                </label>
+                <label class="checkbox-option">
+                  <input type="checkbox" v-model="exportOptions.includeSummary" />
+                  <span>内容摘要</span>
+                </label>
+                <label class="checkbox-option">
+                  <input type="checkbox" v-model="exportOptions.includeTime" />
+                  <span>分析时间</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="option-group">
+              <label class="option-label">分组方式:</label>
+              <select v-model="exportOptions.groupBy" class="group-select">
+                <option value="none">不分组</option>
+                <option value="industry">按行业分组</option>
+                <option value="newsType">按新闻类型分组</option>
+                <option value="date">按日期分组</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button class="btn btn-secondary" @click="closeExportModal">取消</button>
+          <button class="btn btn-primary" @click="handleExport" :disabled="!canExport">
+            {{ exportOptions.format === 'markdown' ? '生成MD文件' : '复制到剪切板' }}
+          </button>
         </div>
       </div>
     </div>
@@ -219,6 +270,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { save } from '@tauri-apps/plugin-dialog'
+import { writeTextFile } from '@tauri-apps/plugin-fs'
 import type { AnalysisTask, AnalyzedNews, IndustryType, NewsType } from '../types'
 
 const currentTask = ref<AnalysisTask | null>(null)
@@ -226,10 +279,22 @@ const analyzedNews = ref<AnalyzedNews[]>([])
 const filteredNews = ref<AnalyzedNews[]>([])
 const selectedNews = ref<string[]>([])
 
+// 导出相关状态
+const showExportModal = ref(false)
+const exportOptions = ref({
+  scope: 'selected', // all | selected - 默认为选中
+  format: 'markdown', // markdown | clipboard
+  includeTitle: true,
+  includeURL: true,
+  includeIndustry: true,
+  includeNewsType: true,
+  includeSummary: true,
+  includeTime: false,
+  groupBy: 'none' // none | industry | newsType | date
+})
+
 // 筛选器状态
 const filters = ref({
-  minConfidence: 0,
-  maxConfidence: 100,
   industryType: '',
   newsType: '',
   analyzeDate: ''
@@ -237,13 +302,23 @@ const filters = ref({
 
 // 获取唯一的行业类型和新闻类型
 const uniqueIndustryTypes = computed(() => {
-  const types = new Set((analyzedNews.value || []).map(news => news.industry_type))
-  return Array.from(types).sort()
+  const allTags = new Set<string>()
+  ;(analyzedNews.value || []).forEach(news => {
+    // 分割逗号分隔的标签，并去除前后空格
+    const tags = news.industry_type.split(',').map(tag => tag.trim()).filter(tag => tag)
+    tags.forEach(tag => allTags.add(tag))
+  })
+  return Array.from(allTags).sort()
 })
 
 const uniqueNewsTypes = computed(() => {
-  const types = new Set((analyzedNews.value || []).map(news => news.news_type))
-  return Array.from(types).sort()
+  const allTags = new Set<string>()
+  ;(analyzedNews.value || []).forEach(news => {
+    // 分割逗号分隔的标签，并去除前后空格
+    const tags = news.news_type.split(',').map(tag => tag.trim()).filter(tag => tag)
+    tags.forEach(tag => allTags.add(tag))
+  })
+  return Array.from(allTags).sort()
 })
 
 const progressPercentage = computed(() => {
@@ -253,6 +328,19 @@ const progressPercentage = computed(() => {
 
 const allSelected = computed(() => {
   return analyzedNews.value.length > 0 && selectedNews.value.length === analyzedNews.value.length
+})
+
+const canExport = computed(() => {
+  const hasSelectedItems = exportOptions.value.scope === 'selected'
+    ? selectedNews.value.length > 0
+    : filteredNews.value.length > 0
+
+  const hasSelectedFields = Object.values(exportOptions.value).some((value, key) => {
+    // 排除非字段选项
+    return !['scope', 'format', 'groupBy'].includes(key) && value === true
+  })
+
+  return hasSelectedItems && hasSelectedFields
 })
 
 // 实时进度更新
@@ -301,10 +389,64 @@ onMounted(async () => {
   // 直接加载任务和结果，不再需要类型数据
   await loadLatestTask()
   await loadResults()
+
+  // 监听来自文章页面的页面切换事件
+  window.addEventListener('switchToAnalysis', handleSwitchToAnalysis)
 })
 
 onUnmounted(() => {
   stopProgressUpdate()
+  // 移除事件监听
+  window.removeEventListener('switchToAnalysis', handleSwitchToAnalysis)
+})
+
+// 处理从文章页面跳转过来的事件
+const handleSwitchToAnalysis = async (event: CustomEvent) => {
+  console.log('接收到切换到分析页面的事件:', event.detail)
+
+  const { taskId, articlesCount } = event.detail
+
+  try {
+    // 立即刷新任务状态
+    await loadLatestTask()
+
+    // 显示任务已开始的通知
+    showNotification(`分析任务已启动！正在分析 ${articlesCount} 篇文章，请查看下方进度`, 'success')
+
+    // 开始更新进度
+    if (currentTask.value && currentTask.value.status === 'running') {
+      startProgressUpdate()
+    }
+  } catch (error) {
+    console.error('处理页面切换事件失败:', error)
+  }
+}
+
+// 显示通知的统一方法
+const showNotification = (message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
+  try {
+    if (window.app && window.app.$notify) {
+      window.app.$notify[type](message, { timeout: 3000 })
+    } else {
+      // 使用 alert 作为备用方案，但类型化为通知
+      const typeIcons = {
+        info: 'ℹ️',
+        success: '✅',
+        warning: '⚠️',
+        error: '❌'
+      }
+      alert(`${typeIcons[type]} ${message}`)
+    }
+  } catch (e) {
+    console.error('显示通知失败:', e)
+    alert(message)
+  }
+}
+
+onUnmounted(() => {
+  stopProgressUpdate()
+  // 移除事件监听
+  window.removeEventListener('switchToAnalysis', handleSwitchToAnalysis)
 })
 
 const loadLatestTask = async () => {
@@ -436,23 +578,22 @@ const toggleNewsSelection = (newsId: string) => {
 // 筛选方法
 const applyFilters = () => {
   filteredNews.value = analyzedNews.value.filter(news => {
-    const confidence = news.confidence * 100
-    
-    // 置信度筛选
-    if (confidence < filters.value.minConfidence || confidence > filters.value.maxConfidence) {
-      return false
+    // 行业类型筛选 - 检查是否包含选中的单个标签
+    if (filters.value.industryType) {
+      const industryTags = news.industry_type.split(',').map(tag => tag.trim()).filter(tag => tag)
+      if (!industryTags.includes(filters.value.industryType)) {
+        return false
+      }
     }
-    
-    // 行业类型筛选
-    if (filters.value.industryType && !news.industry_type.includes(filters.value.industryType)) {
-      return false
+
+    // 新闻类型筛选 - 检查是否包含选中的单个标签
+    if (filters.value.newsType) {
+      const newsTags = news.news_type.split(',').map(tag => tag.trim()).filter(tag => tag)
+      if (!newsTags.includes(filters.value.newsType)) {
+        return false
+      }
     }
-    
-    // 新闻类型筛选
-    if (filters.value.newsType && !news.news_type.includes(filters.value.newsType)) {
-      return false
-    }
-    
+
     // 完成时间筛选
     if (filters.value.analyzeDate) {
       const newsDate = new Date(news.analyzed_at).toISOString().split('T')[0]
@@ -460,7 +601,7 @@ const applyFilters = () => {
         return false
       }
     }
-    
+
     return true
   })
 }
@@ -468,8 +609,6 @@ const applyFilters = () => {
 // 清除筛选
 const clearFilters = () => {
   filters.value = {
-    minConfidence: 0,
-    maxConfidence: 100,
     industryType: '',
     newsType: '',
     analyzeDate: ''
@@ -500,9 +639,171 @@ const formatTime = (timeStr: string) => {
 
 // 切换到文章页面
 const switchToArticles = () => {
-  // 这里可以添加页面切换逻辑
   console.log('切换到文章页面')
-  // 实际项目中可能需要使用路由或事件总线
+}
+
+// 导出相关方法
+const closeExportModal = () => {
+  showExportModal.value = false
+}
+
+const getNewsForExport = () => {
+  return exportOptions.value.scope === 'selected'
+    ? analyzedNews.value.filter(news => selectedNews.value.includes(news.id))
+    : filteredNews.value
+}
+
+const groupNews = (newsList: AnalyzedNews[]) => {
+  const groups: Record<string, AnalyzedNews[]> = {}
+
+  switch (exportOptions.value.groupBy) {
+    case 'industry':
+      newsList.forEach(news => {
+        const industries = news.industry_type.split(',').map(tag => tag.trim()).filter(tag => tag)
+        const key = industries.length > 0 ? industries[0] : '未分类'
+        if (!groups[key]) groups[key] = []
+        groups[key].push(news)
+      })
+      break
+    case 'newsType':
+      newsList.forEach(news => {
+        const types = news.news_type.split(',').map(tag => tag.trim()).filter(tag => tag)
+        const key = types.length > 0 ? types[0] : '未分类'
+        if (!groups[key]) groups[key] = []
+        groups[key].push(news)
+      })
+      break
+    case 'date':
+      newsList.forEach(news => {
+        const date = new Date(news.analyzed_at).toLocaleDateString('zh-CN')
+        if (!groups[date]) groups[date] = []
+        groups[date].push(news)
+      })
+      break
+    default:
+      groups['全部'] = newsList
+  }
+
+  return groups
+}
+
+const formatNewsItem = (news: AnalyzedNews) => {
+  const lines = []
+
+  if (exportOptions.value.includeTitle) {
+    lines.push(`**${news.title}**`)
+  }
+
+  if (exportOptions.value.includeURL) {
+    lines.push(`${news.original_url}`)
+  }
+
+  if (exportOptions.value.includeIndustry) {
+    lines.push(`${news.industry_type}`)
+  }
+
+  if (exportOptions.value.includeNewsType) {
+    lines.push(`${news.news_type}`)
+  }
+
+  if (exportOptions.value.includeSummary) {
+    lines.push(`${news.summary}`)
+  }
+
+  if (exportOptions.value.includeTime) {
+    const timeStr = formatTime(news.analyzed_at)
+    lines.push(`${timeStr}`)
+  }
+
+  lines.push('') // 空行分隔
+
+  return lines.join('\n')
+}
+
+const generateMarkdownContent = () => {
+  const newsList = getNewsForExport()
+  const groups = groupNews(newsList)
+
+  const lines = []
+
+  if (exportOptions.value.groupBy === 'none') {
+    groups['全部'].forEach(news => {
+      lines.push(formatNewsItem(news))
+    })
+  } else {
+    Object.entries(groups).forEach(([groupName, groupItems]) => {
+      lines.push(`${groupName} (${groupItems.length} 条)`)
+      lines.push(groupItems.map(news => formatNewsItem(news)).join(''))
+    })
+  }
+
+  return lines.join('\n').trim()
+}
+
+const generateClipboardContent = () => {
+  const newsList = getNewsForExport()
+  const groups = groupNews(newsList)
+
+  const lines = []
+
+  if (exportOptions.value.groupBy === 'none') {
+    groups['全部'].forEach(news => {
+      lines.push(formatNewsItem(news))
+    })
+  } else {
+    Object.entries(groups).forEach(([groupName, groupItems]) => {
+      lines.push(`${groupName} (${groupItems.length} 条)`)
+      lines.push(groupItems.map(news => formatNewsItem(news)).join(''))
+    })
+  }
+
+  return lines.join('\n').trim()
+}
+
+const handleExport = async () => {
+  try {
+    const content = exportOptions.value.format === 'markdown'
+      ? generateMarkdownContent()
+      : generateClipboardContent()
+
+    if (exportOptions.value.format === 'markdown') {
+      // 使用Tauri的文件保存对话框
+      const fileName = `新闻分析结果_${new Date().toISOString().split('T')[0]}.md`
+
+      try {
+        const filePath = await save({
+          title: '保存分析结果',
+          defaultPath: fileName,
+          filters: [
+            {
+              name: 'Markdown文件',
+              extensions: ['md']
+            }
+          ]
+        })
+
+        if (filePath) {
+          await writeTextFile(filePath, content)
+          alert('MD文件已保存成功！')
+        }
+      } catch (saveError: any) {
+        if (saveError.message?.includes('User cancelled')) {
+          // 用户取消了保存，不显示错误
+          return
+        }
+        throw saveError
+      }
+    } else {
+      // 复制到剪切板
+      await navigator.clipboard.writeText(content)
+      alert('内容已复制到剪切板')
+    }
+
+    closeExportModal()
+  } catch (error) {
+    console.error('导出失败:', error)
+    alert('导出失败: ' + error)
+  }
 }
 
 // 监听原始数据变化，自动更新筛选结果
@@ -707,41 +1008,6 @@ watch(analyzedNews, () => {
   margin-bottom: 4px;
 }
 
-.confidence-range {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.confidence-input {
-  width: 60px;
-  padding: 6px 8px;
-  border: 1px solid #e9ecef;
-  border-radius: 6px;
-  font-size: 13px;
-  text-align: center;
-  background: white;
-  transition: all 0.2s ease;
-}
-
-.confidence-input:focus {
-  outline: none;
-  border-color: #667eea;
-  box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.1);
-}
-
-.range-separator {
-  color: #6c757d;
-  font-weight: 600;
-  margin: 0 4px;
-}
-
-.confidence-unit {
-  font-size: 12px;
-  color: #6c757d;
-  font-weight: 500;
-}
-
 .filter-select {
   padding: 6px 8px;
   border: 1px solid #e9ecef;
@@ -937,66 +1203,72 @@ watch(analyzedNews, () => {
   margin-bottom: 32px;
 }
 
-/* 结果网格布局 */
-.results-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
-  gap: 16px;
-  align-items: start;
+/* 结果列表布局 */
+.results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.result-card {
+.result-item {
   background: white;
-  border-radius: 12px;
-  padding: 20px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  border: 1px solid #e9ecef;
+  padding: 16px 20px;
+  display: flex;
+  gap: 16px;
   transition: all 0.2s ease;
 }
 
-.result-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+.result-item:hover {
+  border-color: #667eea;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
-.result-card.selected {
+.result-item.selected {
   border: 2px solid #667eea;
   background: rgba(102, 126, 234, 0.05);
 }
 
-/* 卡片头部 */
-.card-header {
+.item-checkbox {
+  display: flex;
+  align-items: flex-start;
+  padding-top: 4px;
+}
+
+.item-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.item-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 16px;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 
-.card-checkbox {
+.item-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+  line-height: 1.4;
+  flex: 1;
+}
+
+.item-tags {
   display: flex;
-  align-items: center;
-  padding: 8px;
+  gap: 20px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
 }
 
 .news-checkbox {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   cursor: pointer;
   accent-color: #667eea;
-}
-
-.card-title {
-  flex: 1;
-  margin-right: 16px;
-}
-
-.card-title h3 {
-  font-size: 16px;
-  font-weight: 600;
-  color: #2c3e50;
-  margin: 0;
-  line-height: 1.4;
 }
 
 .title-link {
@@ -1011,40 +1283,31 @@ watch(analyzedNews, () => {
   text-decoration: underline;
 }
 
-.card-confidence {
-  text-align: center;
-  min-width: 80px;
+.time-icon {
+  font-size: 14px;
 }
 
-.confidence-value {
-  font-size: 16px;
-  font-weight: 600;
-  color: #667eea;
-  margin-bottom: 2px;
-}
-
-.confidence-label {
-  font-size: 12px;
+.item-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
   color: #6c757d;
-  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-/* 标签组 */
-.card-tags {
-  margin-bottom: 16px;
-}
-
+/* 共用样式 */
 .tag-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 .tag-label {
   font-size: 12px;
   font-weight: 600;
   color: #495057;
-  margin-bottom: 4px;
 }
 
 .tag-list {
@@ -1075,29 +1338,10 @@ watch(analyzedNews, () => {
   background: #e8eaf6;
 }
 
-/* 摘要 */
-.card-summary {
+.item-summary {
   background: #f8f9fa;
-  border-radius: 8px;
+  border-radius: 6px;
   padding: 12px;
-  margin-bottom: 16px;
-}
-
-.summary-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.summary-icon {
-  font-size: 16px;
-}
-
-.summary-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #495057;
 }
 
 .summary-text {
@@ -1107,54 +1351,6 @@ watch(analyzedNews, () => {
   margin: 0;
 }
 
-/* 卡片底部 */
-.card-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding-top: 16px;
-  border-top: 1px solid #e9ecef;
-}
-
-.card-time {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: #6c757d;
-}
-
-.time-icon {
-  font-size: 14px;
-}
-
-.card-actions {
-  display: flex;
-  gap: 12px;
-}
-
-.action-btn {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: #667eea;
-  color: white;
-  text-decoration: none;
-  font-size: 11px;
-  font-weight: 500;
-  transition: all 0.2s ease;
-}
-
-.action-btn:hover {
-  background: #5a6fd8;
-}
-
-.action-icon {
-  font-size: 14px;
-}
-
 /* 响应式设计 */
 @media (max-width: 768px) {
   .page-header {
@@ -1162,33 +1358,35 @@ watch(analyzedNews, () => {
     gap: 20px;
     align-items: stretch;
   }
-  
+
   .header-actions {
     width: 100%;
     justify-content: flex-end;
   }
-  
+
   .filter-row {
     flex-direction: column;
     align-items: stretch;
     gap: 16px;
   }
-  
-  .results-grid {
-    grid-template-columns: 1fr;
-  }
-  
-  .card-header {
+
+  .result-item {
     flex-direction: column;
     gap: 12px;
   }
-  
-  .card-title {
-    margin-right: 0;
+
+  .item-header {
+    flex-direction: column;
+    gap: 8px;
   }
-  
-  .card-confidence {
-    min-width: 60px;
+
+  .item-tags {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .item-time {
+    align-self: flex-end;
   }
 }
 
@@ -1196,27 +1394,25 @@ watch(analyzedNews, () => {
   .page-header {
     padding: 20px;
   }
-  
-  .results-grid {
-    grid-template-columns: 1fr;
-    gap: 16px;
+
+  .result-item {
+    padding: 16px;
   }
-  
-  .card {
-    padding: 20px;
-  }
-  
-  .card-header {
-    flex-direction: column;
+
+  .item-header {
     gap: 12px;
   }
-  
-  .card-title h3 {
-    font-size: 16px;
+
+  .item-title {
+    font-size: 15px;
   }
-  
-  .card-confidence {
-    min-width: 50px;
+
+  .item-summary {
+    padding: 10px;
+  }
+
+  .summary-text {
+    font-size: 13px;
   }
 }
 
@@ -1232,16 +1428,224 @@ watch(analyzedNews, () => {
   }
 }
 
-.result-card {
+.result-item {
   animation: fadeInUp 0.6s ease-out;
 }
 
-.result-card:nth-child(even) {
+.result-item:nth-child(even) {
   animation-delay: 0.1s;
 }
 
-.result-card:nth-child(odd) {
+.result-item:nth-child(odd) {
   animation-delay: 0.2s;
+}
+
+/* 导出模态框样式 */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  backdrop-filter: blur(2px);
+}
+
+.modal-content {
+  background: white;
+  border-radius: 16px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+  width: 90%;
+  max-width: 600px;
+  max-height: 80vh;
+  overflow-y: auto;
+  animation: modalFadeIn 0.3s ease-out;
+}
+
+@keyframes modalFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-20px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 24px 24px 20px 24px;
+  border-bottom: 1px solid #e9ecef;
+}
+
+.modal-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #2c3e50;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.close-btn {
+  background: none;
+  border: none;
+  font-size: 20px;
+  color: #6c757d;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  transition: all 0.2s ease;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.close-btn:hover {
+  background: #f8f9fa;
+  color: #495057;
+}
+
+.modal-body {
+  padding: 24px;
+}
+
+.modal-footer {
+  padding: 20px 24px 24px 24px;
+  border-top: 1px solid #e9ecef;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+/* 导出选项样式 */
+.export-options {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.option-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.option-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: #495057;
+  margin-bottom: 8px;
+}
+
+.radio-group, .checkbox-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.radio-option, .checkbox-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: 6px;
+  transition: all 0.2s ease;
+}
+
+.radio-option:hover, .checkbox-option:hover {
+  background: #f8f9fa;
+}
+
+.radio-option input[type="radio"],
+.checkbox-option input[type="checkbox"] {
+  margin: 0;
+  cursor: pointer;
+}
+
+.radio-option span, .checkbox-option span {
+  font-size: 14px;
+  color: #495057;
+}
+
+.group-select {
+  padding: 8px 12px;
+  border: 1px solid #e9ecef;
+  border-radius: 6px;
+  font-size: 14px;
+  background: white;
+  transition: all 0.2s ease;
+  min-width: 200px;
+}
+
+.group-select:focus {
+  outline: none;
+  border-color: #667eea;
+  box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.1);
+}
+
+/* 响应式设计 - 模态框 */
+@media (max-width: 768px) {
+  .modal-content {
+    width: 95%;
+    max-height: 90vh;
+  }
+
+  .modal-header, .modal-body, .modal-footer {
+    padding: 20px;
+  }
+
+  .export-options {
+    gap: 20px;
+  }
+
+  .radio-group, .checkbox-group {
+    gap: 10px;
+  }
+
+  .radio-option, .checkbox-option {
+    padding: 10px;
+  }
+}
+
+@media (max-width: 480px) {
+  .modal-content {
+    width: 98%;
+    max-height: 95vh;
+  }
+
+  .modal-header, .modal-body, .modal-footer {
+    padding: 16px;
+  }
+
+  .export-options {
+    gap: 16px;
+  }
+
+  .group-select {
+    min-width: 100%;
+  }
+
+  .modal-footer {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .btn {
+    width: 100%;
+    justify-content: center;
+  }
 }
 
 /* 滚动条样式 */

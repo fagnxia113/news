@@ -171,7 +171,7 @@ pub async fn refresh_feed(
                 page += 1;
                 
                 // 添加随机延迟避免请求过于频繁
-                let delay_ms = fastrand::u64(30000..60000); // 30-60秒随机延迟
+                let delay_ms = fastrand::u64(2000..5000); // 2-5秒随机延迟
                 log::info!("等待 {} 毫秒后获取下一页", delay_ms);
                 std::thread::sleep(std::time::Duration::from_millis(delay_ms));
             }
@@ -266,7 +266,7 @@ pub async fn refresh_all_feeds(state: State<'_, AppState>) -> Result<String, Str
         }
         
         // 添加随机延迟避免请求过于频繁
-        let delay_ms = fastrand::u64(60000..120000); // 60-120秒随机延迟
+        let delay_ms = fastrand::u64(5000..10000); // 5-10秒随机延迟
         log::info!("等待 {} 毫秒后处理下一个订阅源", delay_ms);
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
     }

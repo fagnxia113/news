@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run dev)",
+      "Bash(npm run tauri:dev)",
+      "Bash(cargo clean)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:1425/)",
+      "Bash(npm install @tauri-apps/plugin-dialog)",
+      "Bash(npm install @tauri-apps/plugin-fs)",
+      "Bash(tasklist)",
+      "Bash(findstr node)",
+      "Bash(taskkill /F /IM node.exe)",
+      "Bash(dir /B capabilities)",
+      "Bash(npm install)",
+      "Bash(npm run build)",
+      "Bash(npm run tauri:build)",
+      "Bash(findstr cargo)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

@@ -156,65 +156,108 @@ impl Database {
     
     pub fn get_feed_articles(&self, feed_id: &str, limit: i32) -> Result<Vec<WeChatArticle>> {
         let conn = self.get_connection();
-        let mut stmt = conn.prepare(
-            "SELECT id, mp_id, title, pic_url, publish_time, created_at, updated_at
-             FROM wechat_articles WHERE mp_id = ?1 ORDER BY publish_time DESC LIMIT ?2"
-        )?;
-        
-        let articles = stmt.query_map(params![feed_id, limit], |row| {
-            let article_id: String = row.get(0)?;
-            Ok(WeChatArticle {
-                id: row.get(0)?,
-                mp_id: row.get(1)?,
-                title: row.get(2)?,
-                url: format!("https://mp.weixin.qq.com/s/{}", article_id), // 动态构造链接
-                pic_url: row.get(3)?,
-                publish_time: row.get(4)?,
-                created_at: row.get(5)?,
-                updated_at: row.get(6)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-        
-        Ok(articles)
+
+        if limit > 0 {
+            let mut stmt = conn.prepare(
+                "SELECT id, mp_id, title, pic_url, publish_time, created_at, updated_at
+                 FROM wechat_articles WHERE mp_id = ?1 ORDER BY publish_time DESC LIMIT ?2"
+            )?;
+
+            let articles = stmt.query_map(params![feed_id, limit], |row| {
+                let article_id: String = row.get(0)?;
+                Ok(WeChatArticle {
+                    id: row.get(0)?,
+                    mp_id: row.get(1)?,
+                    title: row.get(2)?,
+                    url: format!("https://mp.weixin.qq.com/s/{}", article_id),
+                    pic_url: row.get(3)?,
+                    publish_time: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            Ok(articles)
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, mp_id, title, pic_url, publish_time, created_at, updated_at
+                 FROM wechat_articles WHERE mp_id = ?1 ORDER BY publish_time DESC"
+            )?;
+
+            let articles = stmt.query_map(params![feed_id], |row| {
+                let article_id: String = row.get(0)?;
+                Ok(WeChatArticle {
+                    id: row.get(0)?,
+                    mp_id: row.get(1)?,
+                    title: row.get(2)?,
+                    url: format!("https://mp.weixin.qq.com/s/{}", article_id),
+                    pic_url: row.get(3)?,
+                    publish_time: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            Ok(articles)
+        }
     }
     
     pub fn get_all_articles(&self, limit: i32) -> Result<Vec<WeChatArticle>> {
         let conn = self.get_connection();
-        let mut stmt = conn.prepare(
-            "SELECT id, mp_id, title, pic_url, publish_time, created_at, updated_at
-             FROM wechat_articles ORDER BY publish_time DESC LIMIT ?1"
-        )?;
-        
-        let articles = stmt.query_map(params![limit], |row| {
-            let article_id: String = row.get(0)?;
-            Ok(WeChatArticle {
-                id: row.get(0)?,
-                mp_id: row.get(1)?,
-                title: row.get(2)?,
-                url: format!("https://mp.weixin.qq.com/s/{}", article_id), // 动态构造链接
-                pic_url: row.get(3)?,
-                publish_time: row.get(4)?,
-                created_at: row.get(5)?,
-                updated_at: row.get(6)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-        
-        Ok(articles)
+
+        if limit > 0 {
+            let mut stmt = conn.prepare(
+                "SELECT id, mp_id, title, pic_url, publish_time, created_at, updated_at
+                 FROM wechat_articles ORDER BY publish_time DESC LIMIT ?1"
+            )?;
+
+            let articles = stmt.query_map(params![limit], |row| {
+                let article_id: String = row.get(0)?;
+                Ok(WeChatArticle {
+                    id: row.get(0)?,
+                    mp_id: row.get(1)?,
+                    title: row.get(2)?,
+                    url: format!("https://mp.weixin.qq.com/s/{}", article_id),
+                    pic_url: row.get(3)?,
+                    publish_time: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            Ok(articles)
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, mp_id, title, pic_url, publish_time, created_at, updated_at
+                 FROM wechat_articles ORDER BY publish_time DESC"
+            )?;
+
+            let articles = stmt.query_map([], |row| {
+                let article_id: String = row.get(0)?;
+                Ok(WeChatArticle {
+                    id: row.get(0)?,
+                    mp_id: row.get(1)?,
+                    title: row.get(2)?,
+                    url: format!("https://mp.weixin.qq.com/s/{}", article_id),
+                    pic_url: row.get(3)?,
+                    publish_time: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            Ok(articles)
+        }
     }
     
     // ========== 黑名单操作 ==========
     
     pub fn add_to_blacklist(&self, account_id: &str, reason: &str, banned_hours: i32) -> Result<()> {
-        // 使用带超时的连接，防止死锁
-        let conn = match self.get_connection_with_timeout(5000) {
-            Ok(conn) => conn,
-            Err(e) => {
-                log::error!("获取数据库连接超时: {}", e);
-                return Err(anyhow::anyhow!("数据库连接超时: {}", e));
-            }
-        };
+        let conn = self.get_connection();
         
         let banned_until = chrono::Utc::now().timestamp() + (banned_hours as i64 * 3600);
         let id = uuid::Uuid::new_v4().to_string();
