@@ -33,6 +33,44 @@ export interface WeChatArticle {
   updated_at: string
 }
 
+// RSS订阅源类型
+export interface RSSFeed {
+  id: string
+  title: string
+  url: string
+  website_url: string
+  description: string | null
+  category: string | null
+  status: number
+  last_fetched: number
+  created_at: string
+  updated_at: string
+}
+
+// RSS文章类型
+export interface RSSArticle {
+  id: string
+  feed_id: string
+  title: string
+  url: string
+  content: string | null
+  summary: string | null
+  author: string | null
+  publish_time: number
+  created_at: string
+  updated_at: string
+}
+
+// 统一的文章枚举
+export type Article = 
+  | { source_type: 'WeChat' } & WeChatArticle
+  | { source_type: 'RSS' } & RSSArticle
+
+// 统一的订阅源枚举
+export type FeedSource = 
+  | { type: 'WeChat' } & WeChatFeed
+  | { type: 'RSS' } & RSSFeed
+
 export interface LoginQRCode {
   uuid: string
   scan_url: string

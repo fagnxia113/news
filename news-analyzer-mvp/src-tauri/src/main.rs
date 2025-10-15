@@ -5,6 +5,7 @@ mod commands;
 mod database;
 mod weread;
 mod state;
+mod rss;
 
 use state::AppState;
 
@@ -86,9 +87,19 @@ fn main() {
             commands::refresh_all_feeds,
             commands::debug_database_info,
             
+            // RSS订阅源管理
+            commands::add_rss_feed,
+            commands::get_all_rss_feeds,
+            commands::delete_rss_feed,
+            commands::refresh_rss_feed,
+            commands::refresh_all_rss_feeds,
+            commands::validate_rss_url,
+            
             // 文章管理
             commands::get_feed_articles,
             commands::get_all_articles,
+            commands::get_rss_articles_debug,
+            commands::debug_articles,
             
             // LLM 配置管理
             commands::add_llm_config,

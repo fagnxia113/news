@@ -3,6 +3,7 @@ use super::models::*;
 use rusqlite::params;
 use rusqlite::OptionalExtension;
 use anyhow::Result;
+use feed_rs::parser;
 
 impl Database {
     // ========== 账号操作 ==========
@@ -120,8 +121,17 @@ impl Database {
     }
     
     pub fn delete_feed(&self, id: &str) -> Result<()> {
-        let conn = self.get_connection();
-        conn.execute("DELETE FROM wechat_feeds WHERE id = ?1", params![id])?;
+        let mut conn = self.get_connection();
+        // 使用事务确保数据一致性
+        let tx = conn.transaction()?;
+        
+        // 先删除该订阅源的所有文章
+        tx.execute("DELETE FROM wechat_articles WHERE mp_id = ?1", params![id])?;
+        
+        // 再删除订阅源
+        tx.execute("DELETE FROM wechat_feeds WHERE id = ?1", params![id])?;
+        
+        tx.commit()?;
         Ok(())
     }
     
@@ -1169,5 +1179,327 @@ impl Database {
         }
         
         matrix[len1][len2]
+    }
+
+    // ========== RSS订阅源操作 ==========
+    
+    pub fn insert_rss_feed(&self, feed: &RSSFeed) -> Result<()> {
+        let conn = self.get_connection();
+        conn.execute(
+            "INSERT OR REPLACE INTO rss_feeds (id, title, url, website_url, description, category, status, last_fetched, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                feed.id,
+                feed.title,
+                feed.url,
+                feed.website_url,
+                feed.description,
+                feed.category,
+                feed.status,
+                feed.last_fetched,
+                feed.created_at,
+                feed.updated_at,
+            ],
+        )?;
+        Ok(())
+    }
+    
+    pub fn get_all_rss_feeds(&self) -> Result<Vec<RSSFeed>> {
+        let conn = self.get_connection();
+        let mut stmt = conn.prepare(
+            "SELECT id, title, url, website_url, description, category, status, last_fetched, created_at, updated_at
+             FROM rss_feeds ORDER BY updated_at DESC"
+        )?;
+        
+        let feeds = stmt.query_map([], |row| {
+            Ok(RSSFeed {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                url: row.get(2)?,
+                website_url: row.get(3)?,
+                description: row.get(4)?,
+                category: row.get(5)?,
+                status: row.get(6)?,
+                last_fetched: row.get(7)?,
+                created_at: row.get(8)?,
+                updated_at: row.get(9)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+        
+        Ok(feeds)
+    }
+    
+    pub fn delete_rss_feed(&self, id: &str) -> Result<()> {
+        let mut conn = self.get_connection();
+        // 使用事务确保数据一致性
+        let tx = conn.transaction()?;
+        
+        // 先删除该RSS订阅源的所有文章
+        tx.execute("DELETE FROM rss_articles WHERE feed_id = ?1", params![id])?;
+        
+        // 再删除RSS订阅源
+        tx.execute("DELETE FROM rss_feeds WHERE id = ?1", params![id])?;
+        
+        tx.commit()?;
+        Ok(())
+    }
+    
+    pub fn update_rss_feed_status(&self, id: &str, status: i32) -> Result<()> {
+        let conn = self.get_connection();
+        conn.execute(
+            "UPDATE rss_feeds SET status = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![status, id],
+        )?;
+        Ok(())
+    }
+    
+    pub fn update_rss_feed_last_fetched(&self, id: &str, last_fetched: i64) -> Result<()> {
+        let conn = self.get_connection();
+        conn.execute(
+            "UPDATE rss_feeds SET last_fetched = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![last_fetched, id],
+        )?;
+        Ok(())
+    }
+    
+    // ========== RSS文章操作 ==========
+    
+    pub fn insert_rss_article(&self, article: &RSSArticle) -> Result<()> {
+        let conn = self.get_connection();
+        conn.execute(
+            "INSERT OR IGNORE INTO rss_articles (id, feed_id, title, url, content, summary, author, publish_time, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                article.id,
+                article.feed_id,
+                article.title,
+                article.url,
+                article.content,
+                article.summary,
+                article.author,
+                article.publish_time,
+                article.created_at,
+                article.updated_at,
+            ],
+        )?;
+        Ok(())
+    }
+    
+    /// 批量插入RSS文章（优化性能，保持去重功能）
+    pub fn insert_rss_articles_batch(&self, articles: &[RSSArticle]) -> Result<usize> {
+        let mut conn = self.get_connection();
+        let tx = conn.transaction()?;
+        
+        let mut saved_count = 0;
+        for article in articles {
+            let rows_affected = tx.execute(
+                "INSERT OR IGNORE INTO rss_articles (id, feed_id, title, url, content, summary, author, publish_time, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    article.id,
+                    article.feed_id,
+                    article.title,
+                    article.url,
+                    article.content,
+                    article.summary,
+                    article.author,
+                    article.publish_time,
+                    article.created_at,
+                    article.updated_at,
+                ],
+            )?;
+            
+            // rows_affected == 1 表示真正插入了新文章
+            // rows_affected == 0 表示文章已存在，被忽略
+            saved_count += rows_affected;
+        }
+        
+        tx.commit()?;
+        Ok(saved_count)
+    }
+    
+    pub fn get_rss_feed_articles(&self, feed_id: &str, limit: i32) -> Result<Vec<RSSArticle>> {
+        let conn = self.get_connection();
+
+        if limit > 0 {
+            let mut stmt = conn.prepare(
+                "SELECT id, feed_id, title, url, content, summary, author, publish_time, created_at, updated_at
+                 FROM rss_articles WHERE feed_id = ?1 ORDER BY publish_time DESC LIMIT ?2"
+            )?;
+
+            let articles = stmt.query_map(params![feed_id, limit], |row| {
+                Ok(RSSArticle {
+                    id: row.get(0)?,
+                    feed_id: row.get(1)?,
+                    title: row.get(2)?,
+                    url: row.get(3)?,
+                    content: row.get(4)?,
+                    summary: row.get(5)?,
+                    author: row.get(6)?,
+                    publish_time: row.get(7)?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            Ok(articles)
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, feed_id, title, url, content, summary, author, publish_time, created_at, updated_at
+                 FROM rss_articles WHERE feed_id = ?1 ORDER BY publish_time DESC"
+            )?;
+
+            let articles = stmt.query_map(params![feed_id], |row| {
+                Ok(RSSArticle {
+                    id: row.get(0)?,
+                    feed_id: row.get(1)?,
+                    title: row.get(2)?,
+                    url: row.get(3)?,
+                    content: row.get(4)?,
+                    summary: row.get(5)?,
+                    author: row.get(6)?,
+                    publish_time: row.get(7)?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            Ok(articles)
+        }
+    }
+    
+    pub fn get_all_rss_articles(&self, limit: i32) -> Result<Vec<RSSArticle>> {
+        let conn = self.get_connection();
+
+        if limit > 0 {
+            let mut stmt = conn.prepare(
+                "SELECT id, feed_id, title, url, content, summary, author, publish_time, created_at, updated_at
+                 FROM rss_articles ORDER BY publish_time DESC LIMIT ?1"
+            )?;
+
+            let articles = stmt.query_map(params![limit], |row| {
+                Ok(RSSArticle {
+                    id: row.get(0)?,
+                    feed_id: row.get(1)?,
+                    title: row.get(2)?,
+                    url: row.get(3)?,
+                    content: row.get(4)?,
+                    summary: row.get(5)?,
+                    author: row.get(6)?,
+                    publish_time: row.get(7)?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            Ok(articles)
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, feed_id, title, url, content, summary, author, publish_time, created_at, updated_at
+                 FROM rss_articles ORDER BY publish_time DESC"
+            )?;
+
+            let articles = stmt.query_map([], |row| {
+                Ok(RSSArticle {
+                    id: row.get(0)?,
+                    feed_id: row.get(1)?,
+                    title: row.get(2)?,
+                    url: row.get(3)?,
+                    content: row.get(4)?,
+                    summary: row.get(5)?,
+                    author: row.get(6)?,
+                    publish_time: row.get(7)?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            Ok(articles)
+        }
+    }
+    
+    // ========== 统一文章操作 ==========
+    
+    /// 获取指定订阅源的所有文章（支持微信公众号和RSS）
+    pub fn get_feed_articles_unified(&self, feed_id: &str, limit: i32) -> Result<Vec<Article>> {
+        let mut all_articles = Vec::new();
+        
+        // 先尝试获取微信公众号文章
+        if let Ok(wechat_articles) = self.get_feed_articles(feed_id, 0) {
+            for article in wechat_articles {
+                all_articles.push(Article::WeChat(article));
+            }
+        }
+        
+        // 再尝试获取RSS文章
+        if let Ok(rss_articles) = self.get_rss_feed_articles(feed_id, 0) {
+            for article in rss_articles {
+                all_articles.push(Article::RSS(article));
+            }
+        }
+        
+        // 按发布时间排序
+        all_articles.sort_by(|a, b| {
+            let time_a = match a {
+                Article::WeChat(wa) => wa.publish_time,
+                Article::RSS(ra) => ra.publish_time,
+            };
+            let time_b = match b {
+                Article::WeChat(wb) => wb.publish_time,
+                Article::RSS(rb) => rb.publish_time,
+            };
+            time_b.cmp(&time_a) // 降序排列
+        });
+        
+        // 应用限制
+        if limit > 0 {
+            all_articles.truncate(limit as usize);
+        }
+        
+        Ok(all_articles)
+    }
+    
+    /// 获取所有文章（支持微信公众号和RSS）
+    pub fn get_all_articles_unified(&self, limit: i32) -> Result<Vec<Article>> {
+        let mut all_articles = Vec::new();
+        
+        // 获取所有微信公众号文章
+        if let Ok(wechat_articles) = self.get_all_articles(0) {
+            for article in wechat_articles {
+                all_articles.push(Article::WeChat(article));
+            }
+        }
+        
+        // 获取所有RSS文章
+        if let Ok(rss_articles) = self.get_all_rss_articles(0) {
+            for article in rss_articles {
+                all_articles.push(Article::RSS(article));
+            }
+        }
+        
+        // 按发布时间排序
+        all_articles.sort_by(|a, b| {
+            let time_a = match a {
+                Article::WeChat(wa) => wa.publish_time,
+                Article::RSS(ra) => ra.publish_time,
+            };
+            let time_b = match b {
+                Article::WeChat(wb) => wb.publish_time,
+                Article::RSS(rb) => rb.publish_time,
+            };
+            time_b.cmp(&time_a) // 降序排列
+        });
+        
+        // 应用限制
+        if limit > 0 {
+            all_articles.truncate(limit as usize);
+        }
+        
+        Ok(all_articles)
     }
 }

@@ -6,7 +6,6 @@
         <h3>订阅源</h3>
         <div class="feeds-actions">
           <button class="btn btn-primary btn-small" @click="showAddFeedModal">+ 添加</button>
-          <button class="btn btn-secondary btn-small" @click="debugDatabase" title="调试数据库">🔍</button>
         </div>
       </div>
       
@@ -18,7 +17,7 @@
             :class="{ active: selectedFeedId === 'all' }"
             @click="selectFeed('all')"
           >
-            <div class="feed-avatar">📚</div>
+            <div class="feed-avatar">📰</div>
             <div class="feed-info">
               <h4>全部文章</h4>
               <div class="feed-meta">
@@ -34,18 +33,59 @@
             :key="feed.id"
             class="feed-item"
             :class="{ active: selectedFeedId === feed.id }"
-            @click="selectFeed(feed.id)"
           >
-            <div class="feed-avatar">
-              <img v-if="feed.mp_cover" :src="feed.mp_cover" :alt="feed.mp_name" />
-              <span v-else>📰</span>
-            </div>
-            <div class="feed-info">
-              <h4>{{ feed.mp_name }}</h4>
-              <div class="feed-meta">
-                <span>{{ feedArticleCounts[feed.id] || 0 }}篇文章</span> • 
-                <span>{{ formatLastUpdated(feed.updated_at) }}</span>
+            <div class="feed-content" @click="selectFeed(feed.id)">
+              <div class="feed-avatar">
+                <img v-if="feed.mp_cover" :src="feed.mp_cover" :alt="feed.mp_name" />
+                <span v-else>📰</span>
               </div>
+              <div class="feed-info">
+                <h4>{{ feed.mp_name }}</h4>
+                <div class="feed-meta">
+                  <span>{{ feedArticleCounts[feed.id] || 0 }}篇文章</span> • 
+                  <span>{{ formatLastUpdated(feed.updated_at) }}</span>
+                </div>
+              </div>
+            </div>
+            <div class="feed-actions">
+              <button 
+                class="btn-delete" 
+                @click.stop="deleteFeed(feed.id, feed.mp_name)"
+                title="删除订阅源"
+              >
+                🗑️
+              </button>
+            </div>
+          </div>
+          
+          <!-- RSS订阅源 -->
+          <div 
+            v-for="rssFeed in rssFeeds" 
+            :key="rssFeed.id"
+            class="feed-item"
+            :class="{ active: selectedFeedId === rssFeed.id }"
+          >
+            <div class="feed-content" @click="selectFeed(rssFeed.id)">
+              <div class="feed-avatar">
+                <span>🌐</span>
+              </div>
+              <div class="feed-info">
+                <h4>{{ rssFeed.title }}</h4>
+                <div class="feed-meta">
+                  <span>{{ feedArticleCounts[rssFeed.id] || 0 }}篇文章</span> • 
+                  <span>{{ formatLastUpdated(rssFeed.updated_at) }}</span>
+                  <span v-if="rssFeed.category" class="feed-category">• {{ rssFeed.category }}</span>
+                </div>
+              </div>
+            </div>
+            <div class="feed-actions">
+              <button 
+                class="btn-delete" 
+                @click.stop="deleteRssFeed(rssFeed.id, rssFeed.title)"
+                title="删除RSS订阅源"
+              >
+                🗑️
+              </button>
             </div>
           </div>
         </div>
@@ -219,28 +259,139 @@
 
   <!-- 添加订阅源对话框 -->
   <div v-if="showAddModal" class="modal-overlay" @click="showAddModal = false">
-    <div class="modal" @click.stop>
+    <div class="modal add-feed-modal" @click.stop>
       <div class="modal-header">
-        <div class="modal-title">添加公众号源</div>
+        <div class="modal-title">添加订阅源</div>
         <button class="modal-close" @click="showAddModal = false">×</button>
       </div>
       <div class="modal-body">
-        <div style="margin-bottom: 16px;">
-          <label style="display: block; margin-bottom: 8px; font-weight: 500;">分享链接</label>
-          <textarea 
-            v-model="wxsLink"
-            placeholder="输入公众号文章分享链接，一行一条，如：&#10;https://mp.weixin.qq.com/s/xxxxxx&#10;https://mp.weixin.qq.com/s/xxxxxx"
-            style="width: 100%; height: 120px; padding: 8px; border: 1px solid #e0e0e0; border-radius: 6px; resize: vertical; font-family: monospace; font-size: 13px;"
-          ></textarea>
+        <!-- 订阅源类型选择 -->
+        <div class="feed-type-tabs">
+          <button 
+            class="tab-button" 
+            :class="{ active: feedType === 'wechat' }"
+            @click="feedType = 'wechat'"
+          >
+            📱 公众号
+          </button>
+          <button 
+            class="tab-button" 
+            :class="{ active: feedType === 'rss' }"
+            @click="feedType = 'rss'"
+          >
+            🌐 RSS
+          </button>
         </div>
-        <div style="font-size: 12px; color: #666; margin-bottom: 16px;">
-          💡 提示：从公众号文章页面复制链接，粘贴即可自动识别公众号信息
+
+        <!-- 公众号订阅源 -->
+        <div v-if="feedType === 'wechat'" class="feed-type-content">
+          <div style="margin-bottom: 16px;">
+            <label style="display: block; margin-bottom: 8px; font-weight: 500;">分享链接</label>
+            <textarea 
+              v-model="wxsLink"
+              placeholder="输入公众号文章分享链接，一行一条，如：&#10;https://mp.weixin.qq.com/s/xxxxxx&#10;https://mp.weixin.qq.com/s/xxxxxx"
+              style="width: 100%; height: 120px; padding: 8px; border: 1px solid #e0e0e0; border-radius: 6px; resize: vertical; font-family: monospace; font-size: 13px;"
+            ></textarea>
+          </div>
+          <div style="font-size: 12px; color: #666; margin-bottom: 16px;">
+            💡 提示：从公众号文章页面复制链接，粘贴即可自动识别公众号信息
+          </div>
+        </div>
+
+        <!-- RSS订阅源 -->
+        <div v-if="feedType === 'rss'" class="feed-type-content">
+          <div style="margin-bottom: 16px;">
+            <label style="display: block; margin-bottom: 8px; font-weight: 500;">RSS链接</label>
+            <input 
+              v-model="rssUrl"
+              type="url"
+              placeholder="输入RSS订阅源链接，如：https://feeds.bbci.co.uk/news/rss.xml"
+              style="width: 100%; padding: 8px; border: 1px solid #e0e0e0; border-radius: 6px; font-size: 14px;"
+              @blur="validateRssUrl"
+            >
+          </div>
+          <div style="margin-bottom: 16px;">
+            <label style="display: block; margin-bottom: 8px; font-weight: 500;">分类（可选）</label>
+            <select 
+              v-model="rssCategory"
+              style="width: 100%; padding: 8px; border: 1px solid #e0e0e0; border-radius: 6px; font-size: 14px;"
+            >
+              <option value="">不分类</option>
+              <option value="科技">科技</option>
+              <option value="财经">财经</option>
+              <option value="新闻">新闻</option>
+              <option value="娱乐">娱乐</option>
+              <option value="体育">体育</option>
+              <option value="教育">教育</option>
+              <option value="生活">生活</option>
+              <option value="其他">其他</option>
+            </select>
+          </div>
+          <div style="font-size: 12px; color: #666; margin-bottom: 16px;">
+            💡 提示：输入RSS订阅源链接，系统会自动验证并获取订阅源信息
+          </div>
+          <div v-if="rssValidationStatus" style="margin-bottom: 16px;">
+            <div 
+              :class="['validation-status', rssValidationStatus.valid ? 'valid' : 'invalid']"
+              style="padding: 8px 12px; border-radius: 6px; font-size: 13px;"
+            >
+              {{ rssValidationStatus.message }}
+            </div>
+          </div>
         </div>
       </div>
       <div class="modal-footer" style="padding: 16px 20px; border-top: 1px solid #e0e0e0; display: flex; justify-content: flex-end; gap: 8px;">
         <button class="btn btn-secondary" @click="showAddModal = false">取消</button>
-        <button class="btn btn-primary" @click="confirmAddFeed" :disabled="!wxsLink.trim()">
+        <button 
+          class="btn btn-primary" 
+          @click="confirmAddFeed" 
+          :disabled="!canAddFeed"
+        >
           确定
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 删除确认弹窗 -->
+  <div v-if="showDeleteModal" class="modal-overlay" @click="cancelDelete">
+    <div class="modal delete-modal" @click.stop>
+      <div class="modal-header">
+        <div class="modal-title">🗑️ 删除订阅源</div>
+        <button class="modal-close" @click="cancelDelete">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="delete-warning">
+          <div class="warning-icon">⚠️</div>
+          <div class="warning-content">
+            <h4>确定要删除订阅源 "{{ deleteTargetName }}" 吗？</h4>
+            <p>删除后将同时删除该订阅源的所有文章，此操作不可恢复！</p>
+            <div class="warning-details">
+              <div class="detail-item">
+                <span class="detail-label">订阅源名称：</span>
+                <span class="detail-value">{{ deleteTargetName }}</span>
+              </div>
+              <div class="detail-item">
+                <span class="detail-label">文章数量：</span>
+                <span class="detail-value">{{ feedArticleCounts[deleteTargetId] || 0 }} 篇</span>
+              </div>
+              <div class="detail-item">
+                <span class="detail-label">订阅源类型：</span>
+                <span class="detail-value">{{ deleteTargetType === 'rss' ? 'RSS订阅源' : '微信公众号' }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="padding: 16px 20px; border-top: 1px solid #e0e0e0; display: flex; justify-content: flex-end; gap: 8px;">
+        <button class="btn btn-secondary" @click="cancelDelete">取消</button>
+        <button 
+          class="btn btn-danger" 
+          @click="confirmDelete"
+          :disabled="deleting"
+        >
+          <span v-if="deleting" class="delete-spinner"></span>
+          {{ deleting ? '删除中...' : '确认删除' }}
         </button>
       </div>
     </div>
@@ -253,6 +404,20 @@ import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-shell'
 import { listen } from '@tauri-apps/api/event'
 import type { WeChatFeed, WeChatArticle, WeChatAccount, AllSettings } from '../types'
+
+// RSS订阅源类型
+interface RSSFeed {
+  id: string
+  title: string
+  url: string
+  website_url: string
+  description?: string
+  category?: string
+  status: number
+  last_fetched: number
+  created_at: string
+  updated_at: string
+}
 
 // 实时日志接口
 interface RefreshLogEvent {
@@ -271,14 +436,22 @@ interface RefreshProgressEvent {
 }
 
 const feeds = ref<WeChatFeed[]>([])
-const articles = ref<WeChatArticle[]>([])
-const selectedFeedId = ref('all')
+const rssFeeds = ref<RSSFeed[]>([])
+const articles = ref<any[]>([])
+const selectedFeedId = ref('all-wechat')
 const selectedArticles = ref<Set<string>>(new Set())
 const loading = ref(false)
 const loadingMore = ref(false)
 const showAddModal = ref(false)
 const wxsLink = ref('')
 const dateFilter = ref('all')
+
+// RSS相关状态
+const feedType = ref<'wechat' | 'rss'>('wechat')
+const rssUrl = ref('')
+const rssCategory = ref('')
+const rssValidationStatus = ref<{ valid: boolean; message: string } | null>(null)
+const rssValidating = ref(false)
 
 // 刷新进度相关
 const showProgressModal = ref(false)
@@ -292,16 +465,49 @@ const refreshing = ref(false)
 const refreshLogs = ref<RefreshLogEvent[]>([])
 const maxLogLines = 100 // 最多保留100行日志
 
+// 删除确认弹窗相关
+const showDeleteModal = ref(false)
+const deleteTargetId = ref('')
+const deleteTargetName = ref('')
+const deleteTargetType = ref<'wechat' | 'rss'>('wechat')
+const deleting = ref(false)
+
 const currentFeedName = computed(() => {
   if (selectedFeedId.value === 'all') {
     return '全部文章'
   }
+  
+  // 先查找微信公众号
   const feed = feeds.value.find(f => f.id === selectedFeedId.value)
-  return feed?.mp_name || '未知订阅源'
+  if (feed) {
+    return feed.mp_name
+  }
+  
+  // 再查找RSS订阅源
+  const rssFeed = rssFeeds.value.find(f => f.id === selectedFeedId.value)
+  if (rssFeed) {
+    return rssFeed.title
+  }
+  
+  return '未知订阅源'
 })
 
 const totalArticles = computed(() => {
   return articles.value.length
+})
+
+// 计算公众号文章总数
+const totalWeChatArticles = computed(() => {
+  return feeds.value.reduce((total, feed) => {
+    return total + (feedArticleCounts.value[feed.id] || 0)
+  }, 0)
+})
+
+// 计算RSS文章总数
+const totalRssArticles = computed(() => {
+  return rssFeeds.value.reduce((total, feed) => {
+    return total + (feedArticleCounts.value[feed.id] || 0)
+  }, 0)
 })
 
 const feedArticleCounts = ref<Record<string, number>>({})
@@ -324,8 +530,14 @@ const getFeedArticleCount = async (feedId: string) => {
 const updateFeedArticleCounts = async () => {
   const counts: Record<string, number> = {}
   
+  // 更新微信公众号的文章数量
   for (const feed of feeds.value) {
     counts[feed.id] = await getFeedArticleCount(feed.id)
+  }
+  
+  // 更新RSS订阅源的文章数量
+  for (const rssFeed of rssFeeds.value) {
+    counts[rssFeed.id] = await getFeedArticleCount(rssFeed.id)
   }
   
   feedArticleCounts.value = counts
@@ -384,6 +596,17 @@ const allSelected = computed(() => {
 })
 
 const hasMore = ref(false)
+
+// RSS相关计算属性
+const canAddFeed = computed(() => {
+  if (feedType.value === 'wechat') {
+    return wxsLink.value.trim().length > 0
+  } else {
+    return rssUrl.value.trim().length > 0 && 
+           rssValidationStatus.value?.valid === true && 
+           !rssValidating.value
+  }
+})
 
 // 事件监听器
 let progressUnlisten: (() => void) | null = null
@@ -461,7 +684,9 @@ const clearLogs = () => {
 
 const loadFeeds = async () => {
   try {
+    // 同时获取微信公众号和RSS订阅源
     feeds.value = await invoke<WeChatFeed[]>('get_all_feeds')
+    rssFeeds.value = await invoke<RSSFeed[]>('get_all_rss_feeds')
     // 加载完订阅源后，更新文章数量
     await updateFeedArticleCounts()
   } catch (error) {
@@ -475,6 +700,10 @@ const selectFeed = async (feedId: string) => {
   
   if (feedId === 'all') {
     await loadAllArticles()
+  } else if (feedId === 'all-wechat') {
+    await loadWeChatArticles()
+  } else if (feedId === 'all-rss') {
+    await loadRssArticles()
   } else {
     await loadFeedArticles(feedId)
   }
@@ -498,6 +727,55 @@ const loadFeedArticles = async (feedId: string) => {
   } catch (error) {
     console.error('加载文章失败:', error)
     articles.value = [] // 确保出错时清空文章列表
+  } finally {
+    loading.value = false
+  }
+}
+
+const loadWeChatArticles = async () => {
+  loading.value = true
+  try {
+    // 获取所有文章（统一格式）
+    const allArticles = await invoke<any[]>('get_all_articles')
+    // 过滤出微信公众号文章（source_type为'WeChat'）
+    articles.value = allArticles.filter(article => article.source_type === 'WeChat')
+  } catch (error) {
+    console.error('加载微信公众号文章失败:', error)
+    articles.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+const loadRssArticles = async () => {
+  loading.value = true
+  try {
+    // 获取所有文章（统一格式）
+    console.log('正在获取所有文章（统一格式）...')
+    const allArticles = await invoke<any[]>('get_all_articles')
+    console.log('所有文章:', allArticles)
+    
+    // 过滤出RSS文章（source_type为'RSS'）
+    const rssArticles = allArticles.filter(article => article.source_type === 'RSS')
+    console.log('过滤后的RSS文章:', rssArticles)
+    
+    articles.value = rssArticles
+    console.log('articles.value.length:', articles.value.length)
+    console.log('第一篇文章:', articles.value[0])
+    
+    // 如果没有RSS文章，尝试调试
+    if (rssArticles.length === 0) {
+      console.log('没有找到RSS文章，尝试调试...')
+      try {
+        const debugInfo = await invoke<string>('debug_articles', { limit: 10 })
+        console.log('调试信息:', debugInfo)
+      } catch (debugError) {
+        console.error('调试失败:', debugError)
+      }
+    }
+  } catch (error) {
+    console.error('加载RSS文章失败:', error)
+    articles.value = []
   } finally {
     loading.value = false
   }
@@ -829,64 +1107,132 @@ const startAnalysis = async () => {
 const showAddFeedModal = () => {
   showAddModal.value = true
   wxsLink.value = ''
+  rssUrl.value = ''
+  rssCategory.value = ''
+  rssValidationStatus.value = null
+  feedType.value = 'wechat'
+}
+
+// RSS验证函数
+const validateRssUrl = async () => {
+  if (!rssUrl.value.trim()) {
+    rssValidationStatus.value = null
+    return
+  }
+
+  rssValidating.value = true
+  rssValidationStatus.value = {
+    valid: false,
+    message: '正在验证RSS链接...'
+  }
+
+  try {
+    const isValid = await invoke<boolean>('validate_rss_url', { 
+      url: rssUrl.value.trim() 
+    })
+    
+    if (isValid) {
+      rssValidationStatus.value = {
+        valid: true,
+        message: '✅ RSS链接验证成功'
+      }
+    } else {
+      rssValidationStatus.value = {
+        valid: false,
+        message: '❌ RSS链接无效，请检查链接是否正确'
+      }
+    }
+  } catch (error) {
+    console.error('RSS验证失败:', error)
+    rssValidationStatus.value = {
+      valid: false,
+      message: `❌ 验证失败: ${error}`
+    }
+  } finally {
+    rssValidating.value = false
+  }
 }
 
 const confirmAddFeed = async () => {
-  if (!wxsLink.value.trim()) {
-    return
-  }
-  
   try {
-    console.log('开始添加订阅源...')
-    
-    // 获取第一个可用账号
-    const accounts = await invoke<WeChatAccount[]>('get_all_accounts')
-    console.log('获取到账号列表:', accounts.length)
-    
-    const availableAccount = accounts.find((acc: WeChatAccount) => acc.status === 1)
-    
-    if (!availableAccount) {
-      alert('请先添加并启用一个微信账号')
-      return
-    }
-    
-    console.log('使用账号:', availableAccount.name)
-    
-    // 解析链接，每行一个
-    const links = wxsLink.value.trim().split('\n').filter(link => link.trim())
-    console.log('要处理的链接数量:', links.length)
-    
-    let successCount = 0
-    let failCount = 0
-    
-    for (const link of links) {
-      try {
-        console.log('处理链接:', link.trim())
-        const feedName = await invoke('add_feed_from_url', {
-          url: link.trim(),
-          accountId: availableAccount.id
-        })
-        console.log('添加订阅源成功:', feedName)
-        successCount++
-        
-        // 添加延迟避免快速连续调用
-        await new Promise(resolve => setTimeout(resolve, 200))
-      } catch (error) {
-        console.error('添加订阅源失败:', link, error)
-        failCount++
+    if (feedType.value === 'wechat') {
+      // 添加公众号订阅源
+      if (!wxsLink.value.trim()) {
+        return
       }
+      
+      console.log('开始添加公众号订阅源...')
+      
+      // 获取第一个可用账号
+      const accounts = await invoke<WeChatAccount[]>('get_all_accounts')
+      console.log('获取到账号列表:', accounts.length)
+      
+      const availableAccount = accounts.find((acc: WeChatAccount) => acc.status === 1)
+      
+      if (!availableAccount) {
+        alert('请先添加并启用一个微信账号')
+        return
+      }
+      
+      console.log('使用账号:', availableAccount.name)
+      
+      // 解析链接，每行一个
+      const links = wxsLink.value.trim().split('\n').filter(link => link.trim())
+      console.log('要处理的链接数量:', links.length)
+      
+      let successCount = 0
+      let failCount = 0
+      
+      for (const link of links) {
+        try {
+          console.log('处理链接:', link.trim())
+          const feedName = await invoke('add_feed_from_url', {
+            url: link.trim(),
+            accountId: availableAccount.id
+          })
+          console.log('添加订阅源成功:', feedName)
+          successCount++
+          
+          // 添加延迟避免快速连续调用
+          await new Promise(resolve => setTimeout(resolve, 200))
+        } catch (error) {
+          console.error('添加订阅源失败:', link, error)
+          failCount++
+        }
+      }
+      
+      // 显示结果
+      if (successCount > 0) {
+        alert(`成功添加 ${successCount} 个公众号订阅源${failCount > 0 ? `，${failCount} 个失败` : ''}`)
+      } else {
+        alert('添加公众号订阅源失败，请检查链接是否正确')
+      }
+    } else {
+      // 添加RSS订阅源
+      if (!rssUrl.value.trim()) {
+        return
+      }
+      
+      console.log('开始添加RSS订阅源...')
+      
+      const feedName = await invoke('add_rss_feed', {
+        url: rssUrl.value.trim(),
+        category: rssCategory.value || null
+      })
+      
+      console.log('添加RSS订阅源成功:', feedName)
+      alert(`成功添加RSS订阅源: ${feedName}`)
     }
     
     showAddModal.value = false
     wxsLink.value = ''
+    rssUrl.value = ''
+    rssCategory.value = ''
+    rssValidationStatus.value = null
+    
+    // 重新加载订阅源列表
     await loadFeeds()
     
-    // 显示结果
-    if (successCount > 0) {
-      alert(`成功添加 ${successCount} 个订阅源${failCount > 0 ? `，${failCount} 个失败` : ''}`)
-    } else {
-      alert('添加订阅源失败，请检查链接是否正确')
-    }
   } catch (error) {
     console.error('添加订阅源失败:', error)
     alert(`添加订阅源失败: ${error}`)
@@ -951,18 +1297,27 @@ const formatLogTime = (timestamp: string) => {
   }
 }
 
-const openArticle = async (article: WeChatArticle) => {
+const openArticle = async (article: any) => {
   console.log('=== 订阅源页面点击文章 ===')
   console.log('文章对象:', article)
   console.log('文章ID:', article.id)
   console.log('文章标题:', article.title)
   console.log('文章URL:', article.url)
+  console.log('文章类型:', article.source_type)
   
-  // 优先使用文章中的URL，如果没有则构造
+  // 优先使用文章中的URL，如果没有则根据类型构造
   let url = article.url
   if (!url || url.trim() === '') {
-    url = `https://mp.weixin.qq.com/s/${article.id}`
-    console.log('URL为空，构造URL:', url)
+    if (article.source_type === 'RSS') {
+      // RSS文章通常有完整的URL，如果为空则无法构造
+      console.error('RSS文章URL为空，无法打开')
+      alert('RSS文章链接无效')
+      return
+    } else {
+      // 微信文章可以构造URL
+      url = `https://mp.weixin.qq.com/s/${article.id}`
+      console.log('URL为空，构造微信文章URL:', url)
+    }
   } else {
     console.log('使用原始URL:', url)
   }
@@ -1016,15 +1371,77 @@ const openArticle = async (article: WeChatArticle) => {
   }
 }
 
-const debugDatabase = async () => {
-  try {
-    const info = await invoke<string>('debug_database_info')
-    console.log('数据库调试信息:', info)
-    alert(info)
-  } catch (error) {
-    console.error('获取数据库信息失败:', error)
-    alert(`获取数据库信息失败: ${error}`)
+
+// 删除确认弹窗相关函数
+const cancelDelete = () => {
+  showDeleteModal.value = false
+  deleteTargetId.value = ''
+  deleteTargetName.value = ''
+  deleteTargetType.value = 'wechat'
+  deleting.value = false
+}
+
+const confirmDelete = async () => {
+  if (deleting.value) {
+    return
   }
+
+  deleting.value = true
+
+  try {
+    console.log('开始删除订阅源:', deleteTargetId.value, deleteTargetName.value)
+    
+    // 根据类型调用不同的删除命令
+    if (deleteTargetType.value === 'rss') {
+      await invoke('delete_rss_feed', { feedId: deleteTargetId.value })
+      console.log('RSS订阅源删除成功:', deleteTargetName.value)
+    } else {
+      await invoke('delete_feed', { feedId: deleteTargetId.value })
+      console.log('订阅源删除成功:', deleteTargetName.value)
+    }
+    
+    // 重新加载订阅源列表
+    await loadFeeds()
+    
+    // 如果当前选中的是被删除的订阅源，切换到"全部文章"
+    if (selectedFeedId.value === deleteTargetId.value) {
+      await selectFeed('all')
+    }
+    
+    // 重新加载文章列表（如果当前在"全部文章"视图）
+    if (selectedFeedId.value === 'all') {
+      await loadAllArticles()
+    }
+    
+    // 关闭弹窗
+    showDeleteModal.value = false
+    
+    // 显示成功消息
+    const feedTypeText = deleteTargetType.value === 'rss' ? 'RSS订阅源' : '订阅源'
+    alert(`${feedTypeText} "${deleteTargetName.value}" 及其所有文章已成功删除`)
+    
+  } catch (error) {
+    console.error('删除订阅源失败:', error)
+    alert(`删除订阅源失败: ${error}`)
+  } finally {
+    deleting.value = false
+  }
+}
+
+// 删除微信公众号订阅源
+const deleteFeed = (feedId: string, feedName: string) => {
+  deleteTargetId.value = feedId
+  deleteTargetName.value = feedName
+  deleteTargetType.value = 'wechat'
+  showDeleteModal.value = true
+}
+
+// 删除RSS订阅源
+const deleteRssFeed = (feedId: string, feedName: string) => {
+  deleteTargetId.value = feedId
+  deleteTargetName.value = feedName
+  deleteTargetType.value = 'rss'
+  showDeleteModal.value = true
 }
 </script>
 
@@ -1156,6 +1573,54 @@ const debugDatabase = async () => {
 
 .feed-item.active .feed-meta {
   color: #3b82f6;
+}
+
+.feed-category {
+  color: #666;
+  font-weight: 500;
+}
+
+/* 订阅源内容区域 */
+.feed-content {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+/* 订阅源操作按钮 */
+.feed-actions {
+  display: flex;
+  align-items: center;
+  margin-left: 8px;
+}
+
+.btn-delete {
+  background: none;
+  border: none;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+  color: #999;
+  transition: all 0.2s ease;
+  opacity: 0;
+  transform: scale(0.9);
+}
+
+.feed-item:hover .btn-delete {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.btn-delete:hover {
+  background: #ff4444;
+  color: white;
+  transform: scale(1.1);
+}
+
+.btn-delete:active {
+  transform: scale(0.95);
 }
 
 /* 右侧文章面板 */
@@ -1599,5 +2064,155 @@ const debugDatabase = async () => {
 
 .btn-secondary:disabled .refresh-spinner {
   animation: spin 1s linear infinite;
+}
+
+/* RSS相关样式 */
+.add-feed-modal {
+  width: 500px;
+}
+
+.feed-type-tabs {
+  display: flex;
+  margin-bottom: 20px;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.tab-button {
+  flex: 1;
+  padding: 12px 16px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  color: #666;
+  border-bottom: 2px solid transparent;
+  transition: all 0.2s ease;
+}
+
+.tab-button:hover {
+  color: #333;
+  background: #f8f9fa;
+}
+
+.tab-button.active {
+  color: #3b82f6;
+  border-bottom-color: #3b82f6;
+  background: #f8f9fa;
+}
+
+.feed-type-content {
+  margin-top: 20px;
+}
+
+.validation-status {
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.validation-status.valid {
+  background: #d4edda;
+  color: #155724;
+  border: 1px solid #c3e6cb;
+}
+
+.validation-status.invalid {
+  background: #f8d7da;
+  color: #721c24;
+  border: 1px solid #f5c6cb;
+}
+
+/* 删除确认弹窗样式 */
+.delete-modal {
+  width: 450px;
+}
+
+.delete-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.warning-icon {
+  font-size: 48px;
+  color: #f59e0b;
+  flex-shrink: 0;
+  margin-top: 8px;
+}
+
+.warning-content {
+  flex: 1;
+}
+
+.warning-content h4 {
+  font-size: 16px;
+  font-weight: 600;
+  color: #333;
+  margin: 0 0 12px 0;
+  line-height: 1.4;
+}
+
+.warning-content p {
+  font-size: 14px;
+  color: #666;
+  margin: 0 0 16px 0;
+  line-height: 1.5;
+}
+
+.warning-details {
+  background: #f8f9fa;
+  border-radius: 8px;
+  padding: 16px;
+  border-left: 4px solid #f59e0b;
+}
+
+.detail-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.detail-item:last-child {
+  margin-bottom: 0;
+}
+
+.detail-label {
+  font-size: 13px;
+  color: #666;
+  font-weight: 500;
+}
+
+.detail-value {
+  font-size: 13px;
+  color: #333;
+  font-weight: 600;
+}
+
+.btn-danger {
+  background: #dc3545;
+  color: white;
+  border: none;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #c82333;
+}
+
+.btn-danger:disabled {
+  background: #6c757d;
+  cursor: not-allowed;
+}
+
+.delete-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid transparent;
+  border-top: 2px solid currentColor;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin-right: 6px;
 }
 </style>

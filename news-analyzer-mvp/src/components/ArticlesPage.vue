@@ -21,7 +21,6 @@
           <span v-if="analyzing" class="loading-spinner"></span>
           {{ getAnalysisButtonText() }}
         </button>
-        <button class="btn btn-primary" @click="testClick">🧪 测试点击</button>
       </div>
     </div>
     
@@ -35,19 +34,29 @@
           />
         </div>
         
-        <img v-if="article.pic_url" :src="article.pic_url" :alt="article.title" class="article-cover" />
-        <div v-else class="article-cover placeholder">📄</div>
+        <!-- 文章封面 -->
+        <img v-if="article.source_type === 'WeChat' && article.pic_url" :src="article.pic_url" :alt="article.title" class="article-cover" />
+        <div v-else class="article-cover placeholder">
+          {{ article.source_type === 'RSS' ? '📡' : '📄' }}
+        </div>
         
         <div class="article-content">
-          <h4 class="article-title" @click="openArticle(article.id)">{{ article.title }}</h4>
+          <h4 class="article-title" @click="openArticle(article)">{{ article.title }}</h4>
           <div class="article-meta">
+            <span class="article-source" :class="`source-${article.source_type.toLowerCase()}`">
+              {{ article.source_type === 'RSS' ? '📡 RSS' : '📱 微信' }}
+            </span>
             <span class="article-time">{{ formatTime(article.publish_time) }}</span>
             <span class="article-id">ID: {{ article.id.slice(0, 8) }}...</span>
+          </div>
+          <!-- RSS文章额外信息 -->
+          <div v-if="article.source_type === 'RSS' && article.author" class="article-author">
+            作者: {{ article.author }}
           </div>
         </div>
         
         <div class="article-actions">
-          <button class="btn btn-secondary btn-small" @click="openArticle(article.id)">
+          <button class="btn btn-secondary btn-small" @click="openArticle(article)">
             打开
           </button>
         </div>
@@ -68,9 +77,9 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import type { WeChatArticle, WeChatFeed, AnalysisRequest } from '../types'
+import type { Article, WeChatFeed, AnalysisRequest } from '../types'
 
-const articles = ref<WeChatArticle[]>([])
+const articles = ref<Article[]>([])
 const feeds = ref<WeChatFeed[]>([])
 const selectedFeedId = ref('')
 const selectedArticles = ref<string[]>([])
@@ -97,12 +106,12 @@ const loadFeeds = async () => {
 const loadArticles = async () => {
   try {
     if (selectedFeedId.value) {
-      articles.value = await invoke<WeChatArticle[]>('get_feed_articles', {
+      articles.value = await invoke<Article[]>('get_feed_articles', {
         feedId: selectedFeedId.value,
         limit: null
       })
     } else {
-      articles.value = await invoke<WeChatArticle[]>('get_all_articles', {
+      articles.value = await invoke<Article[]>('get_all_articles', {
         limit: null
       })
     }
@@ -113,17 +122,21 @@ const loadArticles = async () => {
   }
 }
 
-const openArticle = (articleId: string) => {
+const openArticle = (article: Article) => {
   console.log('=== 点击文章事件触发 ===')
-  console.log('文章ID:', articleId)
-  const articlesList = articles.value || []
-  console.log('文章标题:', articlesList.find(a => a.id === articleId)?.title)
+  console.log('文章:', article)
   
-  const url = `https://mp.weixin.qq.com/s/${articleId}`
+  let url: string
+  if (article.source_type === 'WeChat') {
+    url = `https://mp.weixin.qq.com/s/${article.id}`
+  } else {
+    url = article.url
+  }
+  
   console.log('构造的URL:', url)
   
   // 显示确认对话框
-  const confirmed = confirm(`是否打开文章？\n\n标题: ${articlesList.find(a => a.id === articleId)?.title}\n链接: ${url}`)
+  const confirmed = confirm(`是否打开文章？\n\n标题: ${article.title}\n来源: ${article.source_type === 'RSS' ? 'RSS订阅源' : '微信公众号'}\n链接: ${url}`)
   
   if (confirmed) {
     console.log('用户确认打开链接')
@@ -150,11 +163,6 @@ const openArticle = (articleId: string) => {
   } else {
     console.log('用户取消打开链接')
   }
-}
-
-const testClick = () => {
-  console.log('测试按钮被点击了！')
-  alert('测试按钮工作正常！')
 }
 
 const toggleSelectAll = () => {
@@ -309,6 +317,7 @@ const showNotification = (message: string, type: 'info' | 'warning' | 'error' | 
 const formatTime = (timestamp: number) => {
   return new Date(timestamp * 1000).toLocaleString('zh-CN')
 }
+
 </script>
 
 <style scoped>
@@ -507,6 +516,42 @@ const formatTime = (timestamp: number) => {
 
 .article-id::before {
   content: '🏷️';
+  font-size: 10px;
+}
+
+.article-source {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 500;
+  font-size: 10px;
+}
+
+.source-rss {
+  background: rgba(255, 159, 64, 0.1);
+  color: #ff9f40;
+  border: 1px solid rgba(255, 159, 64, 0.2);
+}
+
+.source-wechat {
+  background: rgba(52, 211, 153, 0.1);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.2);
+}
+
+.article-author {
+  font-size: 11px;
+  color: #6c757d;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.article-author::before {
+  content: '✍️';
   font-size: 10px;
 }
 

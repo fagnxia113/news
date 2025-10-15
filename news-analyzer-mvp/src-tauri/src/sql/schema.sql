@@ -128,3 +128,40 @@ CREATE TABLE IF NOT EXISTS analyzed_news (
 CREATE INDEX IF NOT EXISTS idx_analyzed_news_task_id ON analyzed_news(task_id);
 CREATE INDEX IF NOT EXISTS idx_analyzed_news_article_id ON analyzed_news(article_id);
 CREATE INDEX IF NOT EXISTS idx_analyzed_news_created_at ON analyzed_news(created_at);
+
+-- RSS订阅源表
+CREATE TABLE IF NOT EXISTS rss_feeds (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL UNIQUE,
+    website_url TEXT NOT NULL,
+    description TEXT,
+    category TEXT,
+    status INTEGER NOT NULL DEFAULT 1,
+    last_fetched INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rss_feeds_status ON rss_feeds(status);
+CREATE INDEX IF NOT EXISTS idx_rss_feeds_category ON rss_feeds(category);
+CREATE INDEX IF NOT EXISTS idx_rss_feeds_last_fetched ON rss_feeds(last_fetched);
+
+-- RSS文章表
+CREATE TABLE IF NOT EXISTS rss_articles (
+    id TEXT PRIMARY KEY,
+    feed_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    content TEXT,
+    summary TEXT,
+    author TEXT,
+    publish_time INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (feed_id) REFERENCES rss_feeds(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_rss_articles_feed_id ON rss_articles(feed_id);
+CREATE INDEX IF NOT EXISTS idx_rss_articles_publish_time ON rss_articles(publish_time);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_rss_articles_url ON rss_articles(url);

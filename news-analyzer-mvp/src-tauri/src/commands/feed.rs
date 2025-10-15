@@ -1,5 +1,6 @@
-use crate::database::models::WeChatFeed;
+use crate::database::models::{WeChatFeed, RSSFeed, RSSArticle};
 use crate::state::AppState;
+use crate::rss::RSSParser;
 use tauri::{State, AppHandle, Emitter};
 use chrono::Utc;
 use serde::Serialize;
@@ -105,18 +106,39 @@ pub async fn refresh_feed(
 ) -> Result<usize, String> {
     log::info!("开始刷新订阅源: {}", feed_id);
     
-    // 获取订阅源信息
-    let feeds = state.db.get_all_feeds().map_err(|e| {
-        log::error!("获取订阅源列表失败: {}", e);
+    // 先尝试作为微信公众号刷新
+    let wechat_feeds = state.db.get_all_feeds().map_err(|e| {
+        log::error!("获取微信公众号列表失败: {}", e);
         e.to_string()
     })?;
     
-    let feed = feeds.into_iter()
-        .find(|f| f.id == feed_id)
-        .ok_or_else(|| {
-            log::error!("订阅源不存在: {}", feed_id);
-            "订阅源不存在".to_string()
-        })?;
+    if let Some(feed) = wechat_feeds.into_iter().find(|f| f.id == feed_id) {
+        // 这是微信公众号，使用原有逻辑
+        return refresh_wechat_feed(feed, app_handle, state).await;
+    }
+    
+    // 再尝试作为RSS订阅源刷新
+    let rss_feeds = state.db.get_all_rss_feeds().map_err(|e| {
+        log::error!("获取RSS订阅源列表失败: {}", e);
+        e.to_string()
+    })?;
+    
+    if let Some(feed) = rss_feeds.into_iter().find(|f| f.id == feed_id) {
+        // 这是RSS订阅源，使用RSS刷新逻辑
+        return refresh_rss_feed_by_id(feed, app_handle, state).await;
+    }
+    
+    // 都没找到
+    log::error!("订阅源不存在: {}", feed_id);
+    Err("订阅源不存在".to_string())
+}
+
+// 刷新微信公众号的内部函数
+async fn refresh_wechat_feed(
+    feed: crate::database::models::WeChatFeed,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
     
     let feed_name = feed.mp_name.clone();
     log::info!("刷新订阅源: {}", feed_name);
@@ -184,7 +206,7 @@ pub async fn refresh_feed(
     let mut has_history = true;
     
     // 根据刷新类型设置不同的页数限制
-    let max_pages = if feed_id == "all" { 1 } else { 3 }; // 全部文章只获取第1页，单个订阅源获取前3页
+    let max_pages = 3; // 单个订阅源获取前3页
     
     while has_history && page <= max_pages {
         log::info!("获取第{}页文章", page);
@@ -411,6 +433,151 @@ pub async fn refresh_feed(
     }
     
     Ok(total_saved)
+}
+
+// 刷新RSS订阅源的内部函数
+async fn refresh_rss_feed_by_id(
+    feed: RSSFeed,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let feed_name = feed.title.clone();
+    log::info!("刷新RSS订阅源: {}", feed_name);
+    
+    // 发送开始事件
+    let progress_event = RefreshProgressEvent {
+        current: 0,
+        total: 1,
+        status: format!("正在刷新RSS {}", feed_name),
+        log: format!("开始刷新RSS订阅源: {}", feed_name),
+        feed_name: Some(feed_name.clone()),
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+        log::error!("发送进度事件失败: {}", e);
+    }
+    
+    // 发送日志事件
+    let log_event = RefreshLogEvent {
+        timestamp: Utc::now().to_rfc3339(),
+        level: "info".to_string(),
+        message: format!("开始刷新RSS订阅源: {}", feed_name),
+        feed_name: Some(feed_name.clone()),
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+        log::error!("发送日志事件失败: {}", e);
+    }
+    
+    let parser = RSSParser::new();
+    
+    // 获取RSS文章
+    match parser.fetch_articles(&feed.url, &feed.id).await {
+        Ok(articles) => {
+            log::info!("RSS订阅源 {} 获取到{}篇文章", feed_name, articles.len());
+            
+            // 发送获取成功事件
+            let log_event = RefreshLogEvent {
+                timestamp: Utc::now().to_rfc3339(),
+                level: "info".to_string(),
+                message: format!("RSS订阅源 {} 获取到{}篇文章", feed_name, articles.len()),
+                feed_name: Some(feed_name.clone()),
+            };
+            
+            if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                log::error!("发送日志事件失败: {}", e);
+            }
+            
+            if articles.is_empty() {
+                log::info!("RSS订阅源没有文章");
+                
+                // 发送完成事件
+                let log_event = RefreshLogEvent {
+                    timestamp: Utc::now().to_rfc3339(),
+                    level: "info".to_string(),
+                    message: "RSS订阅源没有文章".to_string(),
+                    feed_name: Some(feed_name.clone()),
+                };
+                
+                if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                    log::error!("发送日志事件失败: {}", e);
+                }
+                
+                return Ok(0);
+            }
+            
+            // 批量插入文章
+            let saved_count = state.db.insert_rss_articles_batch(&articles).map_err(|e| {
+                log::error!("批量插入RSS文章失败: {}", e);
+                e.to_string()
+            })?;
+            
+            log::info!("RSS订阅源 {} 保存了{}篇文章", feed_name, saved_count);
+            
+            // 更新订阅源的最后获取时间
+            let now = Utc::now().timestamp();
+            state.db.update_rss_feed_last_fetched(&feed.id, now).map_err(|e| {
+                log::error!("更新RSS订阅源最后获取时间失败: {}", e);
+                e.to_string()
+            })?;
+            
+            // 发送保存成功事件
+            let log_event = RefreshLogEvent {
+                timestamp: Utc::now().to_rfc3339(),
+                level: "info".to_string(),
+                message: format!("RSS订阅源 {} 保存了{}篇文章", feed_name, saved_count),
+                feed_name: Some(feed_name.clone()),
+            };
+            
+            if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                log::error!("发送日志事件失败: {}", e);
+            }
+            
+            // 发送完成事件
+            let progress_event = RefreshProgressEvent {
+                current: 1,
+                total: 1,
+                status: format!("RSS刷新完成: {}", feed_name),
+                log: format!("RSS订阅源刷新完成: {}, 保存{}篇文章", feed_name, saved_count),
+                feed_name: Some(feed_name.clone()),
+            };
+            
+            if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+                log::error!("发送进度事件失败: {}", e);
+            }
+            
+            // 发送完成日志事件
+            let log_event = RefreshLogEvent {
+                timestamp: Utc::now().to_rfc3339(),
+                level: "info".to_string(),
+                message: format!("RSS订阅源刷新完成: {}, 保存{}篇文章", feed_name, saved_count),
+                feed_name: Some(feed_name.clone()),
+            };
+            
+            if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                log::error!("发送日志事件失败: {}", e);
+            }
+            
+            Ok(saved_count)
+        }
+        Err(e) => {
+            log::error!("获取RSS文章失败: {}", e);
+            
+            // 发送错误事件
+            let log_event = RefreshLogEvent {
+                timestamp: Utc::now().to_rfc3339(),
+                level: "error".to_string(),
+                message: format!("获取RSS文章失败: {}", e),
+                feed_name: Some(feed_name.clone()),
+            };
+            
+            if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                log::error!("发送日志事件失败: {}", e);
+            }
+            
+            Err(e.to_string())
+        }
+    }
 }
 
 #[tauri::command]
@@ -664,4 +831,387 @@ pub async fn debug_database_info(state: State<'_, AppState>) -> Result<String, S
     }
     
     Ok(info)
+}
+
+// RSS相关命令
+
+#[tauri::command]
+pub async fn add_rss_feed(
+    url: String,
+    category: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    log::info!("开始添加RSS订阅源: url={}", url);
+    
+    let parser = RSSParser::new();
+    
+    // 验证RSS URL并获取订阅源信息
+    let rss_feed = parser.fetch_feed_info(&url).await.map_err(|e| {
+        log::error!("获取RSS订阅源信息失败: {}", e);
+        e.to_string()
+    })?;
+    
+    log::info!("获取到RSS订阅源信息: {} ({})", rss_feed.title, rss_feed.id);
+    
+    // 创建带分类的订阅源
+    let mut feed_with_category = rss_feed;
+    feed_with_category.category = category;
+    
+    // 保存到数据库
+    state.db.insert_rss_feed(&feed_with_category).map_err(|e| {
+        log::error!("保存RSS订阅源到数据库失败: {}", e);
+        e.to_string()
+    })?;
+    
+    log::info!("RSS订阅源添加成功: {}", feed_with_category.title);
+    Ok(feed_with_category.title)
+}
+
+#[tauri::command]
+pub async fn get_all_rss_feeds(state: State<'_, AppState>) -> Result<Vec<RSSFeed>, String> {
+    state.db.get_all_rss_feeds()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn delete_rss_feed(
+    feed_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.db.delete_rss_feed(&feed_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn refresh_rss_feed(
+    feed_id: String,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    log::info!("开始刷新RSS订阅源: {}", feed_id);
+    
+    // 获取RSS订阅源信息
+    let feeds = state.db.get_all_rss_feeds().map_err(|e| {
+        log::error!("获取RSS订阅源列表失败: {}", e);
+        e.to_string()
+    })?;
+    
+    let feed = feeds.into_iter()
+        .find(|f| f.id == feed_id)
+        .ok_or_else(|| {
+            log::error!("RSS订阅源不存在: {}", feed_id);
+            "RSS订阅源不存在".to_string()
+        })?;
+    
+    let feed_name = feed.title.clone();
+    log::info!("刷新RSS订阅源: {}", feed_name);
+    
+    // 发送开始事件
+    let progress_event = RefreshProgressEvent {
+        current: 0,
+        total: 1,
+        status: format!("正在刷新RSS {}", feed_name),
+        log: format!("开始刷新RSS订阅源: {}", feed_name),
+        feed_name: Some(feed_name.clone()),
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+        log::error!("发送进度事件失败: {}", e);
+    }
+    
+    // 发送日志事件
+    let log_event = RefreshLogEvent {
+        timestamp: Utc::now().to_rfc3339(),
+        level: "info".to_string(),
+        message: format!("开始刷新RSS订阅源: {}", feed_name),
+        feed_name: Some(feed_name.clone()),
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+        log::error!("发送日志事件失败: {}", e);
+    }
+    
+    let parser = RSSParser::new();
+    
+    // 获取RSS文章
+    match parser.fetch_articles(&feed.url, &feed.id).await {
+        Ok(articles) => {
+            log::info!("RSS订阅源 {} 获取到{}篇文章", feed_name, articles.len());
+            
+            // 发送获取成功事件
+            let log_event = RefreshLogEvent {
+                timestamp: Utc::now().to_rfc3339(),
+                level: "info".to_string(),
+                message: format!("RSS订阅源 {} 获取到{}篇文章", feed_name, articles.len()),
+                feed_name: Some(feed_name.clone()),
+            };
+            
+            if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                log::error!("发送日志事件失败: {}", e);
+            }
+            
+            if articles.is_empty() {
+                log::info!("RSS订阅源没有文章");
+                
+                // 发送完成事件
+                let log_event = RefreshLogEvent {
+                    timestamp: Utc::now().to_rfc3339(),
+                    level: "info".to_string(),
+                    message: "RSS订阅源没有文章".to_string(),
+                    feed_name: Some(feed_name.clone()),
+                };
+                
+                if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                    log::error!("发送日志事件失败: {}", e);
+                }
+                
+                return Ok(0);
+            }
+            
+            // 批量插入文章
+            let saved_count = state.db.insert_rss_articles_batch(&articles).map_err(|e| {
+                log::error!("批量插入RSS文章失败: {}", e);
+                e.to_string()
+            })?;
+            
+            log::info!("RSS订阅源 {} 保存了{}篇文章", feed_name, saved_count);
+            
+            // 更新订阅源的最后获取时间
+            let now = Utc::now().timestamp();
+            state.db.update_rss_feed_last_fetched(&feed.id, now).map_err(|e| {
+                log::error!("更新RSS订阅源最后获取时间失败: {}", e);
+                e.to_string()
+            })?;
+            
+            // 发送保存成功事件
+            let log_event = RefreshLogEvent {
+                timestamp: Utc::now().to_rfc3339(),
+                level: "info".to_string(),
+                message: format!("RSS订阅源 {} 保存了{}篇文章", feed_name, saved_count),
+                feed_name: Some(feed_name.clone()),
+            };
+            
+            if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                log::error!("发送日志事件失败: {}", e);
+            }
+            
+            // 发送完成事件
+            let progress_event = RefreshProgressEvent {
+                current: 1,
+                total: 1,
+                status: format!("RSS刷新完成: {}", feed_name),
+                log: format!("RSS订阅源刷新完成: {}, 保存{}篇文章", feed_name, saved_count),
+                feed_name: Some(feed_name.clone()),
+            };
+            
+            if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+                log::error!("发送进度事件失败: {}", e);
+            }
+            
+            // 发送完成日志事件
+            let log_event = RefreshLogEvent {
+                timestamp: Utc::now().to_rfc3339(),
+                level: "info".to_string(),
+                message: format!("RSS订阅源刷新完成: {}, 保存{}篇文章", feed_name, saved_count),
+                feed_name: Some(feed_name.clone()),
+            };
+            
+            if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                log::error!("发送日志事件失败: {}", e);
+            }
+            
+            Ok(saved_count)
+        }
+        Err(e) => {
+            log::error!("获取RSS文章失败: {}", e);
+            
+            // 发送错误事件
+            let log_event = RefreshLogEvent {
+                timestamp: Utc::now().to_rfc3339(),
+                level: "error".to_string(),
+                message: format!("获取RSS文章失败: {}", e),
+                feed_name: Some(feed_name.clone()),
+            };
+            
+            if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                log::error!("发送日志事件失败: {}", e);
+            }
+            
+            Err(e.to_string())
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn refresh_all_rss_feeds(app_handle: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    log::info!("开始批量刷新所有RSS订阅源");
+    
+    // 获取所有RSS订阅源
+    let feeds = state.db.get_all_rss_feeds().map_err(|e| {
+        log::error!("获取RSS订阅源列表失败: {}", e);
+        e.to_string()
+    })?;
+    
+    if feeds.is_empty() {
+        return Ok("没有RSS订阅源需要刷新".to_string());
+    }
+    
+    let total_feeds = feeds.len();
+    
+    // 发送开始事件
+    let progress_event = RefreshProgressEvent {
+        current: 0,
+        total: total_feeds,
+        status: "开始批量刷新所有RSS订阅源".to_string(),
+        log: format!("开始批量刷新 {} 个RSS订阅源", total_feeds),
+        feed_name: None,
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+        log::error!("发送进度事件失败: {}", e);
+    }
+    
+    // 发送开始日志事件
+    let log_event = RefreshLogEvent {
+        timestamp: Utc::now().to_rfc3339(),
+        level: "info".to_string(),
+        message: format!("开始批量刷新 {} 个RSS订阅源", total_feeds),
+        feed_name: None,
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+        log::error!("发送日志事件失败: {}", e);
+    }
+    
+    let mut success_count = 0;
+    let mut failed_count = 0;
+    let mut total_articles = 0;
+    let mut failed_feeds = Vec::new();
+    
+    for (index, feed) in feeds.iter().enumerate() {
+        log::info!("刷新RSS订阅源: {} ({})", feed.title, feed.id);
+        
+        // 发送当前订阅源开始事件
+        let progress_event = RefreshProgressEvent {
+            current: index,
+            total: total_feeds,
+            status: format!("正在刷新RSS {}/{}: {}", index + 1, total_feeds, feed.title),
+            log: format!("开始刷新RSS订阅源: {}", feed.title),
+            feed_name: Some(feed.title.clone()),
+        };
+        
+        if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+            log::error!("发送进度事件失败: {}", e);
+        }
+        
+        // 发送开始日志事件
+        let log_event = RefreshLogEvent {
+            timestamp: Utc::now().to_rfc3339(),
+            level: "info".to_string(),
+            message: format!("开始刷新RSS订阅源: {}", feed.title),
+            feed_name: Some(feed.title.clone()),
+        };
+        
+        if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+            log::error!("发送日志事件失败: {}", e);
+        }
+        
+        match refresh_rss_feed(feed.id.clone(), app_handle.clone(), state.clone()).await {
+            Ok(article_count) => {
+                success_count += 1;
+                total_articles += article_count;
+                log::info!("RSS订阅源 {} 刷新成功，获取{}篇文章", feed.title, article_count);
+                
+                // 发送成功事件
+                let log_event = RefreshLogEvent {
+                    timestamp: Utc::now().to_rfc3339(),
+                    level: "info".to_string(),
+                    message: format!("RSS订阅源 {} 刷新成功，获取{}篇文章", feed.title, article_count),
+                    feed_name: Some(feed.title.clone()),
+                };
+                
+                if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                    log::error!("发送日志事件失败: {}", e);
+                }
+            }
+            Err(e) => {
+                failed_count += 1;
+                failed_feeds.push(format!("{}: {}", feed.title, e));
+                log::error!("RSS订阅源 {} 刷新失败: {}", feed.title, e);
+                
+                // 发送失败事件
+                let log_event = RefreshLogEvent {
+                    timestamp: Utc::now().to_rfc3339(),
+                    level: "error".to_string(),
+                    message: format!("RSS订阅源 {} 刷新失败: {}", feed.title, e),
+                    feed_name: Some(feed.title.clone()),
+                };
+                
+                if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                    log::error!("发送日志事件失败: {}", e);
+                }
+            }
+        }
+        
+        // 添加随机延迟避免请求过于频繁
+        let delay_ms = fastrand::u64(2000..5000); // 2-5秒随机延迟
+        log::info!("等待 {} 毫秒后处理下一个RSS订阅源", delay_ms);
+        
+        // 发送等待事件
+        let log_event = RefreshLogEvent {
+            timestamp: Utc::now().to_rfc3339(),
+            level: "info".to_string(),
+            message: format!("等待 {} 毫秒后处理下一个RSS订阅源", delay_ms),
+            feed_name: None,
+        };
+        
+        if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+            log::error!("发送日志事件失败: {}", e);
+        }
+        
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+    }
+    
+    let result = format!(
+        "RSS批量刷新完成：成功 {} 个，失败 {} 个，总计获取 {} 篇文章\n失败的RSS订阅源：\n{}",
+        success_count,
+        failed_count,
+        total_articles,
+        failed_feeds.join("\n")
+    );
+    
+    log::info!("RSS批量刷新完成: {}", result);
+    
+    // 发送完成事件
+    let progress_event = RefreshProgressEvent {
+        current: total_feeds,
+        total: total_feeds,
+        status: "RSS批量刷新完成".to_string(),
+        log: result.clone(),
+        feed_name: None,
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+        log::error!("发送进度事件失败: {}", e);
+    }
+    
+    // 发送完成日志事件
+    let log_event = RefreshLogEvent {
+        timestamp: Utc::now().to_rfc3339(),
+        level: "info".to_string(),
+        message: result.clone(),
+        feed_name: None,
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+        log::error!("发送日志事件失败: {}", e);
+    }
+    
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn validate_rss_url(url: String) -> Result<bool, String> {
+    let parser = RSSParser::new();
+    parser.validate_rss_url(&url).await.map_err(|e| e.to_string())
 }

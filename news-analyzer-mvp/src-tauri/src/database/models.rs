@@ -39,6 +39,52 @@ pub struct WeChatArticle {
     pub updated_at: String,
 }
 
+// RSS订阅源数据模型
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RSSFeed {
+    pub id: String,
+    pub title: String,
+    pub url: String,           // RSS feed URL
+    pub website_url: String,   // 网站主页URL
+    pub description: Option<String>,
+    pub category: Option<String>, // 分类：科技、财经、新闻等
+    pub status: i32,           // 状态：1-启用，0-禁用
+    pub last_fetched: i64,     // 最后获取时间
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+// RSS文章数据模型
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RSSArticle {
+    pub id: String,
+    pub feed_id: String,
+    pub title: String,
+    pub url: String,
+    pub content: Option<String>,
+    pub summary: Option<String>,
+    pub author: Option<String>,
+    pub publish_time: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+// 统一的订阅源枚举
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum FeedSource {
+    WeChat(WeChatFeed),
+    RSS(RSSFeed),
+}
+
+// 统一的文章枚举
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "source_type")]
+pub enum Article {
+    WeChat(WeChatArticle),
+    RSS(RSSArticle),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalysisTask {
     pub id: String,
