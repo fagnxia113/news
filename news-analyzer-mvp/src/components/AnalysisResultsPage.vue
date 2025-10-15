@@ -286,8 +286,8 @@ const exportOptions = ref({
   format: 'markdown', // markdown | clipboard
   includeTitle: true,
   includeURL: true,
-  includeIndustry: true,
-  includeNewsType: true,
+  includeIndustry: false,
+  includeNewsType: false,
   includeSummary: true,
   includeTime: false,
   groupBy: 'none' // none | industry | newsType | date
@@ -687,14 +687,21 @@ const groupNews = (newsList: AnalyzedNews[]) => {
   return groups
 }
 
-const formatNewsItem = (news: AnalyzedNews) => {
+const formatNewsItem = (news: AnalyzedNews, isMarkdown: boolean = false) => {
   const lines = []
 
   if (exportOptions.value.includeTitle) {
-    lines.push(`**${news.title}**`)
+    if (isMarkdown && exportOptions.value.includeURL) {
+      // MD格式且包含链接时，将链接作为标题的超链接
+      lines.push(`**[${news.title}](${news.original_url})**`)
+    } else {
+      // 其他情况或MD格式不包含链接时，只显示标题
+      lines.push(`**${news.title}**`)
+    }
   }
 
-  if (exportOptions.value.includeURL) {
+  // MD格式且包含链接时，不单独显示链接字段
+  if (exportOptions.value.includeURL && !(isMarkdown && exportOptions.value.includeTitle)) {
     lines.push(`${news.original_url}`)
   }
 
@@ -728,12 +735,13 @@ const generateMarkdownContent = () => {
 
   if (exportOptions.value.groupBy === 'none') {
     groups['全部'].forEach(news => {
-      lines.push(formatNewsItem(news))
+      lines.push(formatNewsItem(news, true)) // MD格式，传递 isMarkdown = true
     })
   } else {
     Object.entries(groups).forEach(([groupName, groupItems]) => {
-      lines.push(`${groupName} (${groupItems.length} 条)`)
-      lines.push(groupItems.map(news => formatNewsItem(news)).join(''))
+      lines.push(`## ${groupName} (${groupItems.length} 条)`)
+      lines.push('')
+      lines.push(groupItems.map(news => formatNewsItem(news, true)).join(''))
     })
   }
 
@@ -748,12 +756,13 @@ const generateClipboardContent = () => {
 
   if (exportOptions.value.groupBy === 'none') {
     groups['全部'].forEach(news => {
-      lines.push(formatNewsItem(news))
+      lines.push(formatNewsItem(news, false)) // 剪切板格式，传递 isMarkdown = false
     })
   } else {
     Object.entries(groups).forEach(([groupName, groupItems]) => {
       lines.push(`${groupName} (${groupItems.length} 条)`)
-      lines.push(groupItems.map(news => formatNewsItem(news)).join(''))
+      lines.push('')
+      lines.push(groupItems.map(news => formatNewsItem(news, false)).join(''))
     })
   }
 
