@@ -577,10 +577,16 @@ const refreshAllFeeds = async () => {
     refreshStatus.value = '批量刷新失败'
     refreshProgress.value = 0
 
-    // 延迟关闭进度弹窗
-    setTimeout(() => {
-      showProgressModal.value = false
-    }, 3000)
+    // 对于账号不可用错误，不自动关闭弹窗
+    if (!(errorMessage.includes('所有账号都不可用') ||
+          errorMessage.includes('账号被封禁') ||
+          errorMessage.includes('黑名单') ||
+          errorMessage.includes('WeReadError400'))) {
+      // 延迟关闭进度弹窗
+      setTimeout(() => {
+        showProgressModal.value = false
+      }, 3000)
+    }
 
     // 检查是否是账号黑名单相关错误
     if (errorMessage.includes('所有账号都不可用') ||
@@ -609,7 +615,24 @@ const refreshAllFeeds = async () => {
 
 详细错误：${errorMessage}`
 
+      // 保持弹窗不自动关闭，让用户看到错误信息
+      refreshStatus.value = '❌ 所有账号都不可用'
+      refreshProgress.value = 0
+      
+      // 添加错误日志到日志列表
+      const errorLogEntry: RefreshLogEvent = {
+        timestamp: new Date().toISOString(),
+        level: 'error',
+        message: '所有账号都不可用，已中止刷新操作',
+        feed_name: null
+      }
+      refreshLogs.value.push(errorLogEntry)
+      
+      // 显示详细错误信息
       alert(userFriendlyMessage)
+      
+      // 不自动关闭弹窗，让用户手动关闭
+      return
     } else {
       alert(`批量刷新失败: ${errorMessage}`)
     }
@@ -677,10 +700,16 @@ const refreshSingleFeed = async (feedId: string) => {
     refreshStatus.value = '刷新失败'
     refreshProgress.value = 0
 
-    // 延迟关闭进度弹窗
-    setTimeout(() => {
-      showProgressModal.value = false
-    }, 2000)
+    // 对于账号不可用错误，不自动关闭弹窗
+    if (!(errorMessage.includes('所有账号都不可用') ||
+          errorMessage.includes('账号被封禁') ||
+          errorMessage.includes('黑名单') ||
+          errorMessage.includes('WeReadError400'))) {
+      // 延迟关闭进度弹窗
+      setTimeout(() => {
+        showProgressModal.value = false
+      }, 2000)
+    }
 
     // 检查是否是账号黑名单相关错误
     if (errorMessage.includes('所有账号都不可用') ||
@@ -709,7 +738,24 @@ const refreshSingleFeed = async (feedId: string) => {
 
 详细错误：${errorMessage}`
 
+      // 保持弹窗不自动关闭，让用户看到错误信息
+      refreshStatus.value = '❌ 所有账号都不可用'
+      refreshProgress.value = 0
+      
+      // 添加错误日志到日志列表
+      const errorLogEntry: RefreshLogEvent = {
+        timestamp: new Date().toISOString(),
+        level: 'error',
+        message: '所有账号都不可用，已中止刷新操作',
+        feed_name: feedName
+      }
+      refreshLogs.value.push(errorLogEntry)
+      
+      // 显示详细错误信息
       alert(userFriendlyMessage)
+      
+      // 不自动关闭弹窗，让用户手动关闭
+      return
     } else {
       alert(`刷新失败: ${errorMessage}`)
     }

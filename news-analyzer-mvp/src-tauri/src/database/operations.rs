@@ -154,6 +154,36 @@ impl Database {
         Ok(())
     }
     
+    /// 批量插入文章（优化性能，保持去重功能）
+    pub fn insert_articles_batch(&self, articles: &[WeChatArticle]) -> Result<usize> {
+        let mut conn = self.get_connection();
+        let tx = conn.transaction()?;
+        
+        let mut saved_count = 0;
+        for article in articles {
+            let rows_affected = tx.execute(
+                "INSERT OR IGNORE INTO wechat_articles (id, mp_id, title, pic_url, publish_time, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    article.id,
+                    article.mp_id,
+                    article.title,
+                    article.pic_url,
+                    article.publish_time,
+                    article.created_at,
+                    article.updated_at,
+                ],
+            )?;
+            
+            // rows_affected == 1 表示真正插入了新文章
+            // rows_affected == 0 表示文章已存在，被忽略
+            saved_count += rows_affected;
+        }
+        
+        tx.commit()?;
+        Ok(saved_count)
+    }
+    
     pub fn get_feed_articles(&self, feed_id: &str, limit: i32) -> Result<Vec<WeChatArticle>> {
         let conn = self.get_connection();
 
@@ -257,28 +287,37 @@ impl Database {
     // ========== 黑名单操作 ==========
     
     pub fn add_to_blacklist(&self, account_id: &str, reason: &str, banned_hours: i32) -> Result<()> {
-        let conn = self.get_connection();
+        let mut conn = self.get_connection();
+        
+        // 使用事务来避免死锁
+        let tx = conn.transaction()?;
         
         let banned_until = chrono::Utc::now().timestamp() + (banned_hours as i64 * 3600);
         let id = uuid::Uuid::new_v4().to_string();
         
         // 先检查是否已经在黑名单中
-        let count: i64 = conn.query_row(
+        let count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM account_blacklist WHERE account_id = ?1",
             params![account_id],
             |row| row.get(0),
         )?;
         
         if count == 0 {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO account_blacklist (id, account_id, reason, banned_until, created_at)
                  VALUES (?1, ?2, ?3, ?4, datetime('now'))",
                 params![id, account_id, reason, banned_until],
             )?;
         }
         
-        // 同时禁用账号
-        self.update_account_status(account_id, 0)?;
+        // 在同一个事务中禁用账号，避免重复获取连接
+        tx.execute(
+            "UPDATE wechat_accounts SET status = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![0, account_id],
+        )?;
+        
+        // 提交事务
+        tx.commit()?;
         
         Ok(())
     }

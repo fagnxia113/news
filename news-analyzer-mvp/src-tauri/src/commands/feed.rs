@@ -183,7 +183,10 @@ pub async fn refresh_feed(
     let mut total_saved = 0;
     let mut has_history = true;
     
-    while has_history && page <= 10 { // 最多获取10页，避免无限循环
+    // 根据刷新类型设置不同的页数限制
+    let max_pages = if feed_id == "all" { 1 } else { 3 }; // 全部文章只获取第1页，单个订阅源获取前3页
+    
+    while has_history && page <= max_pages {
         log::info!("获取第{}页文章", page);
         
         // 发送页面获取事件
@@ -234,10 +237,9 @@ pub async fn refresh_feed(
                     break;
                 }
                 
-                // 保存文章到数据库
-                let mut saved_count = 0;
-                for article in &articles {
-                    let db_article = crate::database::models::WeChatArticle {
+                // 使用批量插入方法（优化性能，保持去重功能）
+                let db_articles: Vec<crate::database::models::WeChatArticle> = articles.iter().map(|article| {
+                    crate::database::models::WeChatArticle {
                         id: article.id.clone(),
                         mp_id: feed.id.clone(),
                         title: article.title.clone(),
@@ -246,12 +248,16 @@ pub async fn refresh_feed(
                         publish_time: article.publish_time as i64,
                         created_at: Utc::now().to_rfc3339(),
                         updated_at: Utc::now().to_rfc3339(),
-                    };
-                    
-                    if state.db.insert_article(&db_article).is_ok() {
-                        saved_count += 1;
                     }
-                }
+                }).collect();
+                
+                // 使用新的批量插入方法
+                let saved_count = state.db.insert_articles_batch(&db_articles).map_err(|e| {
+                    log::error!("批量插入文章失败: {}", e);
+                    e.to_string()
+                })?;
+                
+                log::info!("第{}页批量插入完成，实际新增{}篇文章", page, saved_count);
                 
                 total_saved += saved_count;
                 log::info!("第{}页保存了{}篇文章", page, saved_count);
