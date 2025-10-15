@@ -1,7 +1,25 @@
 use crate::database::models::WeChatFeed;
 use crate::state::AppState;
-use tauri::State;
+use tauri::{State, AppHandle, Emitter};
 use chrono::Utc;
+use serde::Serialize;
+
+#[derive(Serialize, Clone)]
+pub struct RefreshProgressEvent {
+    pub current: usize,
+    pub total: usize,
+    pub status: String,
+    pub log: String,
+    pub feed_name: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct RefreshLogEvent {
+    pub timestamp: String,
+    pub level: String, // "info", "warn", "error"
+    pub message: String,
+    pub feed_name: Option<String>,
+}
 
 #[tauri::command]
 pub async fn add_feed_from_url(
@@ -82,6 +100,7 @@ pub async fn delete_feed(
 #[tauri::command]
 pub async fn refresh_feed(
     feed_id: String,
+    app_handle: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<usize, String> {
     log::info!("开始刷新订阅源: {}", feed_id);
@@ -99,7 +118,33 @@ pub async fn refresh_feed(
             "订阅源不存在".to_string()
         })?;
     
-    log::info!("刷新订阅源: {}", feed.mp_name);
+    let feed_name = feed.mp_name.clone();
+    log::info!("刷新订阅源: {}", feed_name);
+    
+    // 发送开始事件
+    let progress_event = RefreshProgressEvent {
+        current: 0,
+        total: 1,
+        status: format!("正在刷新 {}", feed_name),
+        log: format!("开始刷新订阅源: {}", feed_name),
+        feed_name: Some(feed_name.clone()),
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+        log::error!("发送进度事件失败: {}", e);
+    }
+    
+    // 发送日志事件
+    let log_event = RefreshLogEvent {
+        timestamp: Utc::now().to_rfc3339(),
+        level: "info".to_string(),
+        message: format!("开始刷新订阅源: {}", feed_name),
+        feed_name: Some(feed_name.clone()),
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+        log::error!("发送日志事件失败: {}", e);
+    }
     
     // 清理过期的黑名单记录
     if let Err(e) = state.db.cleanup_expired_blacklist() {
@@ -121,6 +166,18 @@ pub async fn refresh_feed(
     
     log::info!("使用账号: {}", account.name);
     
+    // 发送账号选择事件
+    let log_event = RefreshLogEvent {
+        timestamp: Utc::now().to_rfc3339(),
+        level: "info".to_string(),
+        message: format!("使用账号: {}", account.name),
+        feed_name: Some(feed_name.clone()),
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+        log::error!("发送日志事件失败: {}", e);
+    }
+    
     // 获取文章列表（分页）
     let mut page = 1;
     let mut total_saved = 0;
@@ -129,14 +186,51 @@ pub async fn refresh_feed(
     while has_history && page <= 10 { // 最多获取10页，避免无限循环
         log::info!("获取第{}页文章", page);
         
+        // 发送页面获取事件
+        let log_event = RefreshLogEvent {
+            timestamp: Utc::now().to_rfc3339(),
+            level: "info".to_string(),
+            message: format!("正在获取第{}页文章...", page),
+            feed_name: Some(feed_name.clone()),
+        };
+        
+        if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+            log::error!("发送日志事件失败: {}", e);
+        }
+        
         let client = state.weread_client.lock().await;
         match client.get_mp_articles(&feed.id, &account.vid, &account.token, page).await {
             Ok(articles) => {
                 log::info!("第{}页获取到{}篇文章", page, articles.len());
                 
+                // 发送获取成功事件
+                let log_event = RefreshLogEvent {
+                    timestamp: Utc::now().to_rfc3339(),
+                    level: "info".to_string(),
+                    message: format!("第{}页获取到{}篇文章", page, articles.len()),
+                    feed_name: Some(feed_name.clone()),
+                };
+                
+                if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                    log::error!("发送日志事件失败: {}", e);
+                }
+                
                 if articles.is_empty() {
                     has_history = false;
                     log::info!("没有更多历史文章");
+                    
+                    // 发送完成事件
+                    let log_event = RefreshLogEvent {
+                        timestamp: Utc::now().to_rfc3339(),
+                        level: "info".to_string(),
+                        message: "没有更多历史文章".to_string(),
+                        feed_name: Some(feed_name.clone()),
+                    };
+                    
+                    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                        log::error!("发送日志事件失败: {}", e);
+                    }
+                    
                     break;
                 }
                 
@@ -162,10 +256,34 @@ pub async fn refresh_feed(
                 total_saved += saved_count;
                 log::info!("第{}页保存了{}篇文章", page, saved_count);
                 
+                // 发送保存成功事件
+                let log_event = RefreshLogEvent {
+                    timestamp: Utc::now().to_rfc3339(),
+                    level: "info".to_string(),
+                    message: format!("第{}页保存了{}篇文章", page, saved_count),
+                    feed_name: Some(feed_name.clone()),
+                };
+                
+                if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                    log::error!("发送日志事件失败: {}", e);
+                }
+                
                 // 如果文章数量少于默认数量，认为没有更多历史文章
                 if articles.len() < 20 { // wewe-rss的默认数量
                     has_history = false;
                     log::info!("文章数量少于默认值，认为没有更多历史文章");
+                    
+                    // 发送完成事件
+                    let log_event = RefreshLogEvent {
+                        timestamp: Utc::now().to_rfc3339(),
+                        level: "info".to_string(),
+                        message: "文章数量少于默认值，认为没有更多历史文章".to_string(),
+                        feed_name: Some(feed_name.clone()),
+                    };
+                    
+                    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                        log::error!("发送日志事件失败: {}", e);
+                    }
                 }
                 
                 page += 1;
@@ -173,21 +291,70 @@ pub async fn refresh_feed(
                 // 添加随机延迟避免请求过于频繁
                 let delay_ms = fastrand::u64(2000..5000); // 2-5秒随机延迟
                 log::info!("等待 {} 毫秒后获取下一页", delay_ms);
+                
+                // 发送等待事件
+                let log_event = RefreshLogEvent {
+                    timestamp: Utc::now().to_rfc3339(),
+                    level: "info".to_string(),
+                    message: format!("等待 {} 毫秒后获取下一页", delay_ms),
+                    feed_name: Some(feed_name.clone()),
+                };
+                
+                if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                    log::error!("发送日志事件失败: {}", e);
+                }
+                
                 std::thread::sleep(std::time::Duration::from_millis(delay_ms));
             }
             Err(e) => {
                 log::error!("获取第{}页文章失败: {}", page, e);
+                
+                // 发送错误事件
+                let log_event = RefreshLogEvent {
+                    timestamp: Utc::now().to_rfc3339(),
+                    level: "error".to_string(),
+                    message: format!("获取第{}页文章失败: {}", page, e),
+                    feed_name: Some(feed_name.clone()),
+                };
+                
+                if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                    log::error!("发送日志事件失败: {}", e);
+                }
                 
                 // 检查是否是账号被封禁的错误
                 let error_str = e.to_string();
                 if error_str.contains("500") || error_str.contains("Internal Server Error") {
                     log::warn!("检测到账号可能被封禁，将账号加入黑名单: {}", account.name);
                     
+                    // 发送警告事件
+                    let log_event = RefreshLogEvent {
+                        timestamp: Utc::now().to_rfc3339(),
+                        level: "warn".to_string(),
+                        message: format!("检测到账号可能被封禁，将账号加入黑名单: {}", account.name),
+                        feed_name: Some(feed_name.clone()),
+                    };
+                    
+                    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                        log::error!("发送日志事件失败: {}", e);
+                    }
+                    
                     // 将账号加入黑名单24小时
                     if let Err(blacklist_err) = state.db.add_to_blacklist(&account.id, "API返回500错误，疑似账号被封禁", 24) {
                         log::error!("将账号加入黑名单失败: {}", blacklist_err);
                     } else {
                         log::info!("账号 {} 已被加入黑名单24小时", account.name);
+                        
+                        // 发送黑名单成功事件
+                        let log_event = RefreshLogEvent {
+                            timestamp: Utc::now().to_rfc3339(),
+                            level: "info".to_string(),
+                            message: format!("账号 {} 已被加入黑名单24小时", account.name),
+                            feed_name: Some(feed_name.clone()),
+                        };
+                        
+                        if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                            log::error!("发送日志事件失败: {}", e);
+                        }
                     }
                 }
                 
@@ -212,11 +379,36 @@ pub async fn refresh_feed(
     
     log::info!("订阅源刷新完成: {}, 总计保存{}篇文章", feed.mp_name, total_saved);
     
+    // 发送完成事件
+    let progress_event = RefreshProgressEvent {
+        current: 1,
+        total: 1,
+        status: format!("刷新完成: {}", feed_name),
+        log: format!("订阅源刷新完成: {}, 总计保存{}篇文章", feed_name, total_saved),
+        feed_name: Some(feed_name.clone()),
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+        log::error!("发送进度事件失败: {}", e);
+    }
+    
+    // 发送完成日志事件
+    let log_event = RefreshLogEvent {
+        timestamp: Utc::now().to_rfc3339(),
+        level: "info".to_string(),
+        message: format!("订阅源刷新完成: {}, 总计保存{}篇文章", feed_name, total_saved),
+        feed_name: Some(feed_name.clone()),
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+        log::error!("发送日志事件失败: {}", e);
+    }
+    
     Ok(total_saved)
 }
 
 #[tauri::command]
-pub async fn refresh_all_feeds(state: State<'_, AppState>) -> Result<String, String> {
+pub async fn refresh_all_feeds(app_handle: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     log::info!("开始批量刷新所有订阅源");
     
     // 获取所有订阅源
@@ -229,9 +421,48 @@ pub async fn refresh_all_feeds(state: State<'_, AppState>) -> Result<String, Str
         return Ok("没有订阅源需要刷新".to_string());
     }
     
+    let total_feeds = feeds.len();
+    
+    // 发送开始事件
+    let progress_event = RefreshProgressEvent {
+        current: 0,
+        total: total_feeds,
+        status: "开始批量刷新所有订阅源".to_string(),
+        log: format!("开始批量刷新 {} 个订阅源", total_feeds),
+        feed_name: None,
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+        log::error!("发送进度事件失败: {}", e);
+    }
+    
+    // 发送开始日志事件
+    let log_event = RefreshLogEvent {
+        timestamp: Utc::now().to_rfc3339(),
+        level: "info".to_string(),
+        message: format!("开始批量刷新 {} 个订阅源", total_feeds),
+        feed_name: None,
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+        log::error!("发送日志事件失败: {}", e);
+    }
+    
     // 清理过期的黑名单记录
     if let Err(e) = state.db.cleanup_expired_blacklist() {
         log::warn!("清理过期黑名单失败: {}", e);
+        
+        // 发送警告事件
+        let log_event = RefreshLogEvent {
+            timestamp: Utc::now().to_rfc3339(),
+            level: "warn".to_string(),
+            message: format!("清理过期黑名单失败: {}", e),
+            feed_name: None,
+        };
+        
+        if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+            log::error!("发送日志事件失败: {}", e);
+        }
     }
     
     // 获取可用账号
@@ -249,25 +480,87 @@ pub async fn refresh_all_feeds(state: State<'_, AppState>) -> Result<String, Str
     let mut total_articles = 0;
     let mut failed_feeds = Vec::new();
     
-    for feed in &feeds {
+    for (index, feed) in feeds.iter().enumerate() {
         log::info!("刷新订阅源: {} ({})", feed.mp_name, feed.id);
         
-        match refresh_feed(feed.id.clone(), state.clone()).await {
+        // 发送当前订阅源开始事件
+        let progress_event = RefreshProgressEvent {
+            current: index,
+            total: total_feeds,
+            status: format!("正在刷新 {}/{}: {}", index + 1, total_feeds, feed.mp_name),
+            log: format!("开始刷新订阅源: {}", feed.mp_name),
+            feed_name: Some(feed.mp_name.clone()),
+        };
+        
+        if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+            log::error!("发送进度事件失败: {}", e);
+        }
+        
+        // 发送开始日志事件
+        let log_event = RefreshLogEvent {
+            timestamp: Utc::now().to_rfc3339(),
+            level: "info".to_string(),
+            message: format!("开始刷新订阅源: {}", feed.mp_name),
+            feed_name: Some(feed.mp_name.clone()),
+        };
+        
+        if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+            log::error!("发送日志事件失败: {}", e);
+        }
+        
+        match refresh_feed(feed.id.clone(), app_handle.clone(), state.clone()).await {
             Ok(article_count) => {
                 success_count += 1;
                 total_articles += article_count;
                 log::info!("订阅源 {} 刷新成功，获取{}篇文章", feed.mp_name, article_count);
+                
+                // 发送成功事件
+                let log_event = RefreshLogEvent {
+                    timestamp: Utc::now().to_rfc3339(),
+                    level: "info".to_string(),
+                    message: format!("订阅源 {} 刷新成功，获取{}篇文章", feed.mp_name, article_count),
+                    feed_name: Some(feed.mp_name.clone()),
+                };
+                
+                if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                    log::error!("发送日志事件失败: {}", e);
+                }
             }
             Err(e) => {
                 failed_count += 1;
                 failed_feeds.push(format!("{}: {}", feed.mp_name, e));
                 log::error!("订阅源 {} 刷新失败: {}", feed.mp_name, e);
+                
+                // 发送失败事件
+                let log_event = RefreshLogEvent {
+                    timestamp: Utc::now().to_rfc3339(),
+                    level: "error".to_string(),
+                    message: format!("订阅源 {} 刷新失败: {}", feed.mp_name, e),
+                    feed_name: Some(feed.mp_name.clone()),
+                };
+                
+                if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+                    log::error!("发送日志事件失败: {}", e);
+                }
             }
         }
         
         // 添加随机延迟避免请求过于频繁
         let delay_ms = fastrand::u64(5000..10000); // 5-10秒随机延迟
         log::info!("等待 {} 毫秒后处理下一个订阅源", delay_ms);
+        
+        // 发送等待事件
+        let log_event = RefreshLogEvent {
+            timestamp: Utc::now().to_rfc3339(),
+            level: "info".to_string(),
+            message: format!("等待 {} 毫秒后处理下一个订阅源", delay_ms),
+            feed_name: None,
+        };
+        
+        if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+            log::error!("发送日志事件失败: {}", e);
+        }
+        
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
     }
     
@@ -280,6 +573,31 @@ pub async fn refresh_all_feeds(state: State<'_, AppState>) -> Result<String, Str
     );
     
     log::info!("批量刷新完成: {}", result);
+    
+    // 发送完成事件
+    let progress_event = RefreshProgressEvent {
+        current: total_feeds,
+        total: total_feeds,
+        status: "批量刷新完成".to_string(),
+        log: result.clone(),
+        feed_name: None,
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-progress", &progress_event) {
+        log::error!("发送进度事件失败: {}", e);
+    }
+    
+    // 发送完成日志事件
+    let log_event = RefreshLogEvent {
+        timestamp: Utc::now().to_rfc3339(),
+        level: "info".to_string(),
+        message: result.clone(),
+        feed_name: None,
+    };
+    
+    if let Err(e) = app_handle.emit("refresh-log", &log_event) {
+        log::error!("发送日志事件失败: {}", e);
+    }
     
     Ok(result)
 }

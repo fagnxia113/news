@@ -167,6 +167,7 @@
     <div class="modal progress-modal">
       <div class="modal-header">
         <div class="modal-title">🔄 正在刷新文章</div>
+        <button class="modal-close" @click="showProgressModal = false">×</button>
       </div>
       <div class="modal-body">
         <div class="progress-info">
@@ -179,6 +180,33 @@
         <div class="progress-bar-container">
           <div class="progress-bar" :style="{ width: refreshProgress + '%' }"></div>
         </div>
+        
+        <!-- 实时日志区域 -->
+        <div class="refresh-logs-section">
+          <div class="logs-header">
+            <span class="logs-title">📋 实时日志</span>
+            <button class="btn btn-secondary btn-small" @click="clearLogs">清空</button>
+          </div>
+          <div class="refresh-logs-container">
+            <div 
+              v-for="(log, index) in refreshLogs" 
+              :key="index"
+              class="log-entry"
+              :class="`log-${log.level}`"
+            >
+              <span class="log-time">{{ formatLogTime(log.timestamp) }}</span>
+              <span class="log-level">{{ log.level.toUpperCase() }}</span>
+              <span class="log-message">
+                <span v-if="log.feed_name" class="log-feed-name">[{{ log.feed_name }}]</span>
+                {{ log.message }}
+              </span>
+            </div>
+            <div v-if="refreshLogs.length === 0" class="log-empty">
+              等待日志输出...
+            </div>
+          </div>
+        </div>
+        
         <div class="progress-tips">
           <div>💡 刷新可能需要几分钟时间</div>
           <div v-if="selectedFeedId === 'all'">📱 正在获取所有订阅源的最新文章...</div>
@@ -220,10 +248,27 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-shell'
+import { listen } from '@tauri-apps/api/event'
 import type { WeChatFeed, WeChatArticle, WeChatAccount, AllSettings } from '../types'
+
+// 实时日志接口
+interface RefreshLogEvent {
+  timestamp: string
+  level: string
+  message: string
+  feed_name?: string
+}
+
+interface RefreshProgressEvent {
+  current: number
+  total: number
+  status: string
+  log: string
+  feed_name?: string
+}
 
 const feeds = ref<WeChatFeed[]>([])
 const articles = ref<WeChatArticle[]>([])
@@ -242,6 +287,10 @@ const refreshStatus = ref('')
 const refreshTotal = ref(0)
 const refreshCurrent = ref(0)
 const refreshing = ref(false)
+
+// 实时日志相关
+const refreshLogs = ref<RefreshLogEvent[]>([])
+const maxLogLines = 100 // 最多保留100行日志
 
 const currentFeedName = computed(() => {
   if (selectedFeedId.value === 'all') {
@@ -336,9 +385,79 @@ const allSelected = computed(() => {
 
 const hasMore = ref(false)
 
-onMounted(() => {
-  loadFeeds()
+// 事件监听器
+let progressUnlisten: (() => void) | null = null
+let logUnlisten: (() => void) | null = null
+
+onMounted(async () => {
+  await loadFeeds()
+  await setupEventListeners()
+  // 默认选择"全部文章"并加载文章
+  await selectFeed('all')
 })
+
+onUnmounted(() => {
+  // 清理事件监听器
+  if (progressUnlisten) {
+    progressUnlisten()
+  }
+  if (logUnlisten) {
+    logUnlisten()
+  }
+})
+
+// 设置事件监听器
+const setupEventListeners = async () => {
+  try {
+    // 监听进度事件
+    progressUnlisten = await listen<RefreshProgressEvent>('refresh-progress', (event) => {
+      const data = event.payload
+      console.log('收到进度事件:', data)
+      
+      // 更新进度状态
+      refreshProgress.value = data.total > 0 ? (data.current / data.total) * 100 : 0
+      refreshStatus.value = data.status
+      refreshCurrent.value = data.current
+      refreshTotal.value = data.total
+      
+      // 确保进度弹窗显示
+      if (!showProgressModal.value) {
+        showProgressModal.value = true
+      }
+    })
+    
+    // 监听日志事件
+    logUnlisten = await listen<RefreshLogEvent>('refresh-log', (event) => {
+      const logEntry = event.payload
+      console.log('收到日志事件:', logEntry)
+      
+      // 添加到日志列表
+      refreshLogs.value.push(logEntry)
+      
+      // 限制日志行数
+      if (refreshLogs.value.length > maxLogLines) {
+        refreshLogs.value = refreshLogs.value.slice(-maxLogLines)
+      }
+      
+      // 自动滚动到底部
+      nextTick(() => {
+        const logContainer = document.querySelector('.refresh-logs-container')
+        if (logContainer) {
+          logContainer.scrollTop = logContainer.scrollHeight
+        }
+      })
+    })
+    
+    console.log('事件监听器设置完成')
+  } catch (error) {
+    console.error('设置事件监听器失败:', error)
+  }
+}
+
+// 清空日志
+const clearLogs = () => {
+  refreshLogs.value = []
+}
 
 const loadFeeds = async () => {
   try {
@@ -759,10 +878,9 @@ const formatLastUpdated = (lastUpdated: string | null) => {
 }
 
 const formatTime = (timestamp: number) => {
-  // 转换为北京时间显示
-  const utcDate = new Date(timestamp * 1000)
-  const beijingDate = new Date(utcDate.getTime() + (8 * 60 * 60 * 1000))
-  return beijingDate.toLocaleString('zh-CN', {
+  // 直接使用本地时间显示（系统会自动处理时区）
+  const localDate = new Date(timestamp * 1000)
+  return localDate.toLocaleString('zh-CN', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -771,6 +889,20 @@ const formatTime = (timestamp: number) => {
     second: '2-digit',
     hour12: false
   })
+}
+
+const formatLogTime = (timestamp: string) => {
+  try {
+    const date = new Date(timestamp)
+    return date.toLocaleTimeString('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    })
+  } catch (error) {
+    return timestamp
+  }
 }
 
 const openArticle = async (article: WeChatArticle) => {
@@ -1237,7 +1369,113 @@ const debugDatabase = async () => {
 
 /* 进度弹窗样式 */
 .progress-modal {
-  width: 450px;
+  width: 600px;
+  max-height: 80vh;
+}
+
+/* 实时日志样式 */
+.refresh-logs-section {
+  margin: 20px 0;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.logs-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  background: #f8f9fa;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.logs-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #333;
+}
+
+.refresh-logs-container {
+  max-height: 200px;
+  overflow-y: auto;
+  background: #fafafa;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.log-entry {
+  display: flex;
+  align-items: flex-start;
+  padding: 6px 12px;
+  border-bottom: 1px solid #f0f0f0;
+  gap: 8px;
+}
+
+.log-entry:last-child {
+  border-bottom: none;
+}
+
+.log-entry:hover {
+  background: #f0f0f0;
+}
+
+.log-time {
+  color: #666;
+  white-space: nowrap;
+  font-size: 11px;
+  min-width: 80px;
+}
+
+.log-level {
+  white-space: nowrap;
+  font-weight: 600;
+  min-width: 50px;
+  font-size: 10px;
+}
+
+.log-message {
+  flex: 1;
+  word-break: break-word;
+}
+
+.log-feed-name {
+  color: #3b82f6;
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+/* 日志级别颜色 */
+.log-info .log-level {
+  color: #10b981;
+}
+
+.log-warn .log-level {
+  color: #f59e0b;
+}
+
+.log-error .log-level {
+  color: #ef4444;
+}
+
+.log-info {
+  border-left: 3px solid #10b981;
+}
+
+.log-warn {
+  border-left: 3px solid #f59e0b;
+}
+
+.log-error {
+  border-left: 3px solid #ef4444;
+}
+
+.log-empty {
+  padding: 20px;
+  text-align: center;
+  color: #999;
+  font-style: italic;
 }
 
 .progress-info {
