@@ -78,6 +78,7 @@
 import { ref, onMounted, computed } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import type { Article, WeChatFeed, AnalysisRequest } from '../types'
+import { formatUtcTimestamp } from '../utils/timeUtils'
 
 const articles = ref<Article[]>([])
 const feeds = ref<WeChatFeed[]>([])
@@ -315,7 +316,8 @@ const showNotification = (message: string, type: 'info' | 'warning' | 'error' | 
 }
 
 const formatTime = (timestamp: number) => {
-  return new Date(timestamp * 1000).toLocaleString('zh-CN')
+  // 使用统一的时间处理工具函数
+  return formatUtcTimestamp(timestamp, 'datetime')
 }
 
 </script>

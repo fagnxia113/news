@@ -273,6 +273,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { save } from '@tauri-apps/plugin-dialog'
 import { writeTextFile } from '@tauri-apps/plugin-fs'
 import type { AnalysisTask, AnalyzedNews, IndustryType, NewsType } from '../types'
+import { formatIsoString, isoStringToUtcTimestamp } from '../utils/timeUtils'
 
 const currentTask = ref<AnalysisTask | null>(null)
 const analyzedNews = ref<AnalyzedNews[]>([])
@@ -443,12 +444,6 @@ const showNotification = (message: string, type: 'info' | 'success' | 'warning' 
   }
 }
 
-onUnmounted(() => {
-  stopProgressUpdate()
-  // 移除事件监听
-  window.removeEventListener('switchToAnalysis', handleSwitchToAnalysis)
-})
-
 const loadLatestTask = async () => {
   try {
     // 获取所有分析任务，取最新的一个
@@ -594,10 +589,15 @@ const applyFilters = () => {
       }
     }
 
-    // 完成时间筛选
+    // 完成时间筛选 - 使用Date对象比较而不是字符串比较
     if (filters.value.analyzeDate) {
-      const newsDate = new Date(news.analyzed_at).toISOString().split('T')[0]
-      if (newsDate !== filters.value.analyzeDate) {
+      const newsDate = new Date(news.analyzed_at)
+      const filterDate = new Date(filters.value.analyzeDate)
+      
+      // 比较日期部分，忽略时间部分
+      if (newsDate.getFullYear() !== filterDate.getFullYear() ||
+          newsDate.getMonth() !== filterDate.getMonth() ||
+          newsDate.getDate() !== filterDate.getDate()) {
         return false
       }
     }
@@ -618,23 +618,8 @@ const clearFilters = () => {
 
 // 格式化时间
 const formatTime = (timeStr: string) => {
-  try {
-    const date = new Date(timeStr)
-    const now = new Date()
-    const diff = now.getTime() - date.getTime()
-    
-    if (diff < 60000) { // 小于1分钟
-      return '刚刚'
-    } else if (diff < 3600000) { // 小于1小时
-      return `${Math.floor(diff / 60000)}分钟前`
-    } else if (diff < 86400000) { // 小于1天
-      return `${Math.floor(diff / 3600000)}小时前`
-    } else {
-      return date.toLocaleDateString('zh-CN')
-    }
-  } catch {
-    return timeStr
-  }
+  // 使用统一的时间处理工具函数
+  return formatIsoString(timeStr, 'relative')
 }
 
 // 切换到文章页面

@@ -404,6 +404,12 @@ import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-shell'
 import { listen } from '@tauri-apps/api/event'
 import type { WeChatFeed, WeChatArticle, WeChatAccount, AllSettings } from '../types'
+import {
+  formatUtcTimestamp,
+  formatIsoString,
+  getBeijingDateRange,
+  isUtcTimestampInBeijingRange
+} from '../utils/timeUtils'
 
 // RSS订阅源类型
 interface RSSFeed {
@@ -548,45 +554,9 @@ const filteredArticles = computed(() => {
     return articles.value
   }
   
-  // 使用北京时间 (UTC+8)
-  const now = new Date()
-  const beijingNow = new Date(now.getTime() + (8 * 60 * 60 * 1000))
-  
-  let startDate: Date
-  let endDate: Date
-  
-  switch (dateFilter.value) {
-    case 'today':
-      // 北京时间的今天 00:00:00 到 23:59:59
-      startDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate(), 0, 0, 0)
-      endDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate(), 23, 59, 59)
-      break
-    case 'yesterday':
-      // 北京时间的昨天 00:00:00 到 23:59:59
-      startDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate() - 1, 0, 0, 0)
-      endDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate() - 1, 23, 59, 59)
-      break
-    case 'week':
-      // 最近7天（从今天往前算）
-      startDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate() - 6, 0, 0, 0)
-      endDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate(), 23, 59, 59)
-      break
-    case 'month':
-      // 最近30天（从今天往前算）
-      startDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate() - 29, 0, 0, 0)
-      endDate = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate(), 23, 59, 59)
-      break
-    default:
-      return articles.value
-  }
-  
-  // 转换回UTC时间进行比较（因为数据库存储的是UTC时间戳）
-  const startUTC = new Date(startDate.getTime() - (8 * 60 * 60 * 1000))
-  const endUTC = new Date(endDate.getTime() - (8 * 60 * 60 * 1000))
-  
+  // 使用统一的时间处理工具函数
   return articles.value.filter(article => {
-    const articleDate = new Date(article.publish_time * 1000)
-    return articleDate >= startUTC && articleDate <= endUTC
+    return isUtcTimestampInBeijingRange(article.publish_time, dateFilter.value as any)
   })
 })
 
@@ -1253,48 +1223,19 @@ const formatLastUpdated = (lastUpdated: string | null) => {
     return '从未更新'
   }
   
-  const date = new Date(lastUpdated)
-  const now = new Date()
-  const diff = now.getTime() - date.getTime()
-  
-  const hours = Math.floor(diff / (1000 * 60 * 60))
-  const days = Math.floor(hours / 24)
-  
-  if (days > 0) {
-    return `${days}天前更新`
-  } else if (hours > 0) {
-    return `${hours}小时前更新`
-  } else {
-    return '刚刚更新'
-  }
+  // 使用统一的时间处理工具函数
+  const relativeTime = formatIsoString(lastUpdated, 'relative')
+  return `${relativeTime}更新`
 }
 
 const formatTime = (timestamp: number) => {
-  // 直接使用本地时间显示（系统会自动处理时区）
-  const localDate = new Date(timestamp * 1000)
-  return localDate.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false
-  })
+  // 使用统一的时间处理工具函数
+  return formatUtcTimestamp(timestamp, 'datetime')
 }
 
 const formatLogTime = (timestamp: string) => {
-  try {
-    const date = new Date(timestamp)
-    return date.toLocaleTimeString('zh-CN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false
-    })
-  } catch (error) {
-    return timestamp
-  }
+  // 使用统一的时间处理工具函数
+  return formatIsoString(timestamp, 'time')
 }
 
 const openArticle = async (article: any) => {
