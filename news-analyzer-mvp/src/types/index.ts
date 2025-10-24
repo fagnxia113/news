@@ -84,6 +84,16 @@ export interface LoginResult {
 }
 
 // 设置相关类型
+export interface LlmConfigInput {
+  name: string;
+  api_key: string;
+  endpoint: string;
+  model_id: string;
+  temperature: number;
+  max_tokens: number;
+  enabled: boolean;
+}
+
 export interface LlmConfig {
   id: string;
   name: string;
@@ -95,6 +105,12 @@ export interface LlmConfig {
   enabled: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface PromptTemplateInput {
+  name: string;
+  template: string;
+  is_default: boolean;
 }
 
 export interface PromptTemplate {

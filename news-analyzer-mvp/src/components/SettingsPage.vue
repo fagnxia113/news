@@ -244,25 +244,54 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
-import type { LlmConfig, PromptTemplate, AllSettings } from '../types'
+import type { LlmConfig, PromptTemplate, LlmConfigInput, PromptTemplateInput } from '../types'
+import { useSettings } from '../composables/useSettings'
 
 // 当前选中的标签页
 const activeTab = ref('llm')
 
-// LLM 配置列表
-const llmConfigs = ref<LlmConfig[]>([])
+// LLM 与提示词模板数据
+const {
+  llmConfigs,
+  promptTemplates,
+  loadAllSettings,
+  addLlmConfig: addLlmConfigRequest,
+  updateLlmConfig: updateLlmConfigRequest,
+  deleteLlmConfig: deleteLlmConfigRequest,
+  toggleLlmConfig: toggleLlmConfigRequest,
+  testLlmConnection: testLlmConnectionRequest,
+  createDefaultPromptTemplates: createDefaultPromptTemplatesRequest,
+  addPromptTemplate: addPromptTemplateRequest,
+  updatePromptTemplate: updatePromptTemplateRequest,
+  deletePromptTemplate: deletePromptTemplateRequest,
+  setDefaultPromptTemplate: setDefaultPromptTemplateRequest
+} = useSettings()
+
 const editingLlmConfig = ref<LlmConfig | null>(null)
 const isAddingLlmConfig = ref(false)
 
-// 提示词模板列表
-const promptTemplates = ref<PromptTemplate[]>([])
 const editingPromptTemplate = ref<PromptTemplate | null>(null)
 const isAddingPromptTemplate = ref(false)
 const previewingTemplate = ref<PromptTemplate | null>(null)
 
 // 新增/编辑表单数据
-const llmForm = ref({
+interface LlmFormState {
+  name: string
+  apiKey: string
+  endpoint: string
+  modelId: string
+  temperature: number
+  maxTokens: number
+  enabled: boolean
+}
+
+interface PromptFormState {
+  name: string
+  template: string
+  isDefault: boolean
+}
+
+const llmForm = ref<LlmFormState>({
   name: '',
   apiKey: '',
   endpoint: '',
@@ -272,7 +301,7 @@ const llmForm = ref({
   enabled: true
 })
 
-const promptForm = ref({
+const promptForm = ref<PromptFormState>({
   name: '',
   template: '',
   isDefault: false
@@ -312,6 +341,16 @@ const resetLlmForm = () => {
   }
 }
 
+const buildLlmPayload = (): LlmConfigInput => ({
+  name: llmForm.value.name.trim(),
+  api_key: llmForm.value.apiKey.trim(),
+  endpoint: llmForm.value.endpoint.trim(),
+  model_id: llmForm.value.modelId.trim(),
+  temperature: llmForm.value.temperature,
+  max_tokens: llmForm.value.maxTokens,
+  enabled: llmForm.value.enabled
+})
+
 const cancelLlmEdit = () => {
   isAddingLlmConfig.value = false
   editingLlmConfig.value = null
@@ -319,34 +358,14 @@ const cancelLlmEdit = () => {
 }
 
 const saveLlmConfig = async () => {
+  const payload = buildLlmPayload()
+
   try {
     if (isAddingLlmConfig.value) {
-      await invoke('add_llm_config', {
-        config: {
-          name: llmForm.value.name,
-          api_key: llmForm.value.apiKey,
-          endpoint: llmForm.value.endpoint,
-          model_id: llmForm.value.modelId,
-          temperature: llmForm.value.temperature,
-          max_tokens: llmForm.value.maxTokens,
-          enabled: llmForm.value.enabled
-        }
-      })
+      await addLlmConfigRequest(payload)
     } else if (editingLlmConfig.value) {
-      await invoke('update_llm_config', {
-        id: editingLlmConfig.value.id,
-        config: {
-          name: llmForm.value.name,
-          api_key: llmForm.value.apiKey,
-          endpoint: llmForm.value.endpoint,
-          model_id: llmForm.value.modelId,
-          temperature: llmForm.value.temperature,
-          max_tokens: llmForm.value.maxTokens,
-          enabled: llmForm.value.enabled
-        }
-      })
+      await updateLlmConfigRequest(editingLlmConfig.value.id, payload)
     }
-    await loadAllSettings()
     cancelLlmEdit()
   } catch (error) {
     console.error('保存 LLM 配置失败:', error)
@@ -357,8 +376,7 @@ const saveLlmConfig = async () => {
 const deleteLlmConfig = async (config: LlmConfig) => {
   if (confirm(`确定要删除配置 "${config.name}" 吗？`)) {
     try {
-      await invoke('delete_llm_config', { id: config.id })
-      await loadAllSettings()
+      await deleteLlmConfigRequest(config.id)
     } catch (error) {
       console.error('删除 LLM 配置失败:', error)
       alert('删除失败: ' + error)
@@ -368,8 +386,7 @@ const deleteLlmConfig = async (config: LlmConfig) => {
 
 const toggleLlmConfig = async (config: LlmConfig) => {
   try {
-    await invoke('toggle_llm_config', { id: config.id })
-    await loadAllSettings()
+    await toggleLlmConfigRequest(config.id)
   } catch (error) {
     console.error('切换 LLM 配置状态失败:', error)
     alert('操作失败: ' + error)
@@ -378,16 +395,14 @@ const toggleLlmConfig = async (config: LlmConfig) => {
 
 const testLlmConfig = async (config: LlmConfig) => {
   try {
-    const result = await invoke('test_llm_connection', {
-      config: {
-        name: config.name,
-        api_key: config.api_key,
-        endpoint: config.endpoint || null,
-        model_id: config.model_id,
-        temperature: config.temperature,
-        max_tokens: config.max_tokens,
-        enabled: config.enabled
-      }
+    const result = await testLlmConnectionRequest({
+      name: config.name,
+      api_key: config.api_key,
+      endpoint: config.endpoint,
+      model_id: config.model_id,
+      temperature: config.temperature,
+      max_tokens: config.max_tokens,
+      enabled: config.enabled
     })
     alert('连接测试成功: ' + result)
   } catch (error) {
@@ -399,8 +414,7 @@ const testLlmConfig = async (config: LlmConfig) => {
 // 提示词模板管理方法
 const createDefaultTemplates = async () => {
   try {
-    await invoke('create_default_prompt_templates')
-    await loadAllSettings()
+    await createDefaultPromptTemplatesRequest()
     alert('默认模板创建成功')
   } catch (error) {
     console.error('创建默认模板失败:', error)
@@ -431,6 +445,12 @@ const resetPromptForm = () => {
     isDefault: false
   }
 }
+
+const buildPromptPayload = (): PromptTemplateInput => ({
+  name: promptForm.value.name.trim(),
+  template: promptForm.value.template.trim(),
+  is_default: promptForm.value.isDefault
+})
 
 // 使用参考模板
 const useReferenceTemplate = () => {
@@ -477,35 +497,20 @@ const savePromptTemplate = async () => {
     isEditing: !!editingPromptTemplate.value,
     formData: promptForm.value
   })
-  
+
+  const payload = buildPromptPayload()
+
   try {
     if (isAddingPromptTemplate.value) {
       console.log('调用 add_prompt_template...')
-      await invoke('add_prompt_template', {
-        template: {
-          name: promptForm.value.name,
-          template: promptForm.value.template,
-          is_default: promptForm.value.isDefault
-        }
-      })
+      await addPromptTemplateRequest(payload)
       console.log('add_prompt_template 调用成功')
     } else if (editingPromptTemplate.value) {
       console.log('调用 update_prompt_template...')
-      await invoke('update_prompt_template', {
-        id: editingPromptTemplate.value.id,
-        template: {
-          name: promptForm.value.name,
-          template: promptForm.value.template,
-          is_default: promptForm.value.isDefault
-        }
-      })
+      await updatePromptTemplateRequest(editingPromptTemplate.value.id, payload)
       console.log('update_prompt_template 调用成功')
     }
-    
-    console.log('重新加载设置...')
-    await loadAllSettings()
-    console.log('设置重新加载完成')
-    
+
     cancelPromptEdit()
     console.log('保存流程完成')
   } catch (error) {
@@ -517,8 +522,7 @@ const savePromptTemplate = async () => {
 const deletePromptTemplate = async (template: PromptTemplate) => {
   if (confirm(`确定要删除模板 "${template.name}" 吗？`)) {
     try {
-      await invoke('delete_prompt_template', { id: template.id })
-      await loadAllSettings()
+      await deletePromptTemplateRequest(template.id)
     } catch (error) {
       console.error('删除提示词模板失败:', error)
       alert('删除失败: ' + error)
@@ -528,31 +532,7 @@ const deletePromptTemplate = async (template: PromptTemplate) => {
 
 const setDefaultTemplate = async (template: PromptTemplate) => {
   try {
-    // 先将所有模板设为非默认
-    for (const t of promptTemplates.value) {
-      if (t.is_default) {
-        await invoke('update_prompt_template', {
-          id: t.id,
-          template: {
-            name: t.name,
-            template: t.template,
-            is_default: false
-          }
-        })
-      }
-    }
-    
-    // 设置新的默认模板
-    await invoke('update_prompt_template', {
-      id: template.id,
-      template: {
-        name: template.name,
-        template: template.template,
-        is_default: true
-      }
-    })
-    
-    await loadAllSettings()
+    await setDefaultPromptTemplateRequest(template.id)
     alert('已设为默认模板')
   } catch (error) {
     console.error('设置默认模板失败:', error)
@@ -564,19 +544,10 @@ const previewPromptTemplate = (template: PromptTemplate) => {
   previewingTemplate.value = template
 }
 
-// 加载所有设置
-const loadAllSettings = async () => {
-  try {
-    const settings = await invoke<AllSettings>('load_all_settings')
-    llmConfigs.value = settings.llm_configs
-    promptTemplates.value = settings.prompt_templates || []
-  } catch (error) {
-    console.error('加载设置失败:', error)
-  }
-}
-
 onMounted(() => {
-  loadAllSettings()
+  loadAllSettings().catch((error) => {
+    console.error('加载设置失败:', error)
+  })
 })
 </script>
 
